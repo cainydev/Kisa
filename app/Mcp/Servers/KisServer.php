@@ -3,6 +3,7 @@
 namespace App\Mcp\Servers;
 
 use App\Mcp\Tools\AddBagsToDeliveryTool;
+use App\Mcp\Tools\CreateBottlingTool;
 use App\Mcp\Tools\CreateCertificateTool;
 use App\Mcp\Tools\CreateControlBodyTool;
 use App\Mcp\Tools\CreateDeliveryTool;
@@ -13,12 +14,14 @@ use App\Mcp\Tools\CreateVariantTool;
 use App\Mcp\Tools\DiscardBagsTool;
 use App\Mcp\Tools\FindBagByChargeTool;
 use App\Mcp\Tools\FindBagsByHerbTool;
+use App\Mcp\Tools\GetBottlingTool;
 use App\Mcp\Tools\GetDeliveryTool;
 use App\Mcp\Tools\GetHerbTool;
 use App\Mcp\Tools\GetProductTool;
 use App\Mcp\Tools\GetSupplierTool;
 use App\Mcp\Tools\GetVariantTool;
 use App\Mcp\Tools\HerbsToReorderTool;
+use App\Mcp\Tools\ListBottlingsTool;
 use App\Mcp\Tools\ListControlBodiesTool;
 use App\Mcp\Tools\ListDeliveriesTool;
 use App\Mcp\Tools\ListHerbsTool;
@@ -28,6 +31,7 @@ use App\Mcp\Tools\RequestUploadUrlTool;
 use App\Mcp\Tools\SetProductRecipeTool;
 use App\Mcp\Tools\StockOverviewTool;
 use App\Mcp\Tools\TraceChargeTool;
+use App\Mcp\Tools\UpdateBottlingPositionTool;
 use App\Mcp\Tools\VariantsToProduceTool;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Instructions;
@@ -40,7 +44,7 @@ use Laravel\Mcp\Server\Attributes\Version;
 KISA is the internal Kräuterinformationssystem of Kräuter & Wege, an EU-organic
 herbal-tea filling operation. Use these tools to read and manage raw materials
 (herbs), suppliers and their organic certificates, deliveries of herb charges,
-products and their recipes, product variants, and to answer stock/traceability
+products and their recipes, product variants and bottlings, and to answer stock/traceability
 questions.
 
 Conventions:
@@ -49,7 +53,10 @@ Conventions:
 - Amounts are in grams unless stated otherwise.
 - Organic certificates are frozen onto deliveries as an audit snapshot; creating
   a delivery resolves and attaches the supplier's valid certificate automatically.
-- Active bottling/filling is intentionally not writable through this server.
+- Create a bottling with the complete list of planned positions. Reuse its
+  request_id if a retry is needed. Bag assignments use KISA bag ids.
+- The bottled status reflects the recipe's bag assignments. The uploaded
+  status refers to stock upload to Billbee.
 TXT)]
 class KisServer extends Server
 {
@@ -80,6 +87,11 @@ class KisServer extends Server
         GetVariantTool::class,
         CreateVariantTool::class,
         VariantsToProduceTool::class,
+        // Bottlings
+        ListBottlingsTool::class,
+        GetBottlingTool::class,
+        CreateBottlingTool::class,
+        UpdateBottlingPositionTool::class,
         // Bags & traceability
         FindBagByChargeTool::class,
         FindBagsByHerbTool::class,
