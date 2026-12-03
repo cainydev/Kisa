@@ -92,6 +92,6 @@ class Bottle extends Model
      */
     public function finished(): bool
     {
-        return array_all($this->positions, fn($pos) => $pos->uploaded);
+        return $this->positions->every(fn (BottlePosition $position) => (bool) $position->uploaded);
     }
 }
