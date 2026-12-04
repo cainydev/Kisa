@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+
 use function str;
 
 /**
@@ -16,7 +17,7 @@ use function str;
  */
 class Bottle extends Model
 {
-    use HasFactory, CachedAttributes;
+    use CachedAttributes, HasFactory;
 
     protected $casts = [
         'date' => 'datetime:d.m.Y',
@@ -45,9 +46,9 @@ class Bottle extends Model
                 $name = str($pos->variant->product->name);
                 if ($name->startsWith('Nr.')) {
                     return $name->take(6);
-                } else if ($name->startsWith('Ruths ')) {
+                } elseif ($name->startsWith('Ruths ')) {
                     return $name->after('Ruths ')->limit(12, '.');
-                } else if ($name->startsWith('Bio ')) {
+                } elseif ($name->startsWith('Bio ')) {
                     return $name->after('Bio ')->limit(12, '.');
                 } else {
                     return $name->limit(12, '.');
@@ -60,7 +61,6 @@ class Bottle extends Model
 
     /**
      * The bottle positions
-     * @return HasMany
      */
     public function positions(): HasMany
     {
@@ -71,7 +71,7 @@ class Bottle extends Model
     {
         return $this->cachedAttribute(
             key: 'description',
-            default: fn() => $this->generateDescription(),
+            default: fn () => $this->generateDescription(),
             cacheDuration: 60 * 60 * 24 * 31, // 31 days
             saveOnMiss: true
         )();
@@ -79,7 +79,6 @@ class Bottle extends Model
 
     /**
      * The user fulfilling the bottle
-     * @return BelongsTo
      */
     public function user(): BelongsTo
     {
@@ -88,10 +87,9 @@ class Bottle extends Model
 
     /**
      * Calculates if all positions are finished
-     * @return bool
      */
     public function finished(): bool
     {
-        return array_all($this->positions, fn($pos) => $pos->uploaded);
+        return $this->positions->every(fn (BottlePosition $pos): bool => (bool) $pos->uploaded);
     }
 }

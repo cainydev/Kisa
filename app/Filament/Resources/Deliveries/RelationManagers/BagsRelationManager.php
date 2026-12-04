@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\Deliveries\RelationManagers;
 
+use App\Filament\Resources\Bags\BagResource;
+use App\Models\Bag;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
@@ -17,13 +19,16 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Illuminate\Support\Collection;
 
 class BagsRelationManager extends RelationManager
 {
     protected static string $relationship = 'bags';
+
     protected static ?string $title = 'Positionen';
 
     protected static ?string $modelLabel = 'Position';
+
     protected static ?string $pluralModelLabel = 'Positionen';
 
     public function form(Schema $schema): Schema
@@ -33,11 +38,11 @@ class BagsRelationManager extends RelationManager
                 Select::make('herb_id')
                     ->relationship('herb', 'fullname')
                     ->searchable()
-                    ->label("Rohstoff")
+                    ->label('Rohstoff')
                     ->required(),
                 TextInput::make('specification')
-                    ->label("Spezifikation")
-                    ->hint("z.B. äqypt. BIO geschnitten")
+                    ->label('Spezifikation')
+                    ->hint('z.B. äqypt. BIO geschnitten')
                     ->required()
                     ->maxLength(255),
                 TextInput::make('charge')
@@ -68,14 +73,14 @@ class BagsRelationManager extends RelationManager
             })
             ->columns([
                 TextColumn::make('herb.fullname')
-                    ->label("Rohstoff"),
+                    ->label('Rohstoff'),
                 TextColumn::make('size')
-                    ->label("Gebinde")
-                    ->formatStateUsing(fn($state) => "{$state}g"),
+                    ->label('Gebinde')
+                    ->formatStateUsing(fn ($state) => "{$state}g"),
                 TextColumn::make('charge')
-                    ->label("Charge"),
+                    ->label('Charge'),
                 IconColumn::make('bio')
-                    ->boolean()
+                    ->boolean(),
             ])
             ->filters([
                 //
@@ -85,12 +90,15 @@ class BagsRelationManager extends RelationManager
             ])
             ->recordActions([
                 EditAction::make(),
-                DeleteAction::make()->label('Entsorgen'),
-                RestoreAction::make()->label('Aus dem Müll holen')
+                DeleteAction::make()
+                    ->label('Entsorgen')
+                    ->using(fn (Bag $record): bool => BagResource::discardBag($record)),
+                RestoreAction::make()->label('Aus dem Müll holen'),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    DeleteBulkAction::make(),
+                    DeleteBulkAction::make()
+                        ->using(fn (Collection $records) => $records->each(fn (Bag $record): bool => BagResource::discardBag($record))),
                 ]),
             ]);
     }

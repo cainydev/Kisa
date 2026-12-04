@@ -36,6 +36,8 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 
 use function now;
@@ -170,6 +172,7 @@ class BagResource extends Resource
                     ->modalHeading('Sack entsorgen?')
                     ->modalDescription('Der Sack kann danach nicht mehr in der Abfüllung verwenden werden.')
                     ->requiresConfirmation()
+                    ->using(fn (Bag $record): bool => static::discardBag($record))
                     ->successNotificationTitle('Sack entsorgt'),
                 RestoreAction::make()
                     ->button()
@@ -183,11 +186,26 @@ class BagResource extends Resource
                     ->modalHeading('Säcke entsorgen?')
                     ->modalDescription('Die Säcke können danach nicht mehr in der Abfüllung verwenden werden.')
                     ->requiresConfirmation()
+                    ->using(fn (Collection $records) => $records->each(fn (Bag $record): bool => static::discardBag($record)))
                     ->successNotificationTitle('Säcke entsorgt'),
                 RestoreBulkAction::make()
                     ->label('Alle wiederherstellen')
                     ->successNotificationTitle('Säcke wiederhergestellt'),
             ]);
+    }
+
+    /**
+     * "Entsorgen" books the bag's remainder as waste before soft-deleting it,
+     * so stock and the Mengenfluss stay in step. A raw delete() would hide the
+     * bag while leaving trashed = 0. Already-discarded bags are left untouched.
+     */
+    public static function discardBag(Bag $bag): bool
+    {
+        if ($bag->trashed()) {
+            return true;
+        }
+
+        return DB::transaction(fn (): bool => $bag->discard());
     }
 
     public static function form(Schema $schema): Schema

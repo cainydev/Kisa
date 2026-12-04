@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Bags\Pages;
 
 use App\Filament\Resources\Bags\BagResource;
+use App\Models\Bag;
 use App\Traits\HasBackUrl;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
@@ -34,11 +35,12 @@ class EditBag extends EditRecord
                 ->modalHeading('Sack entsorgen?')
                 ->modalDescription('Der Sack kann danach nicht mehr in der Abfüllung verwenden werden.')
                 ->requiresConfirmation()
+                ->using(fn (Bag $record): bool => BagResource::discardBag($record))
                 ->successNotificationTitle('Sack entsorgt'),
             RestoreAction::make()
                 ->button()
                 ->label('Wiederherstellen')
-                ->successNotificationTitle('Sack wiederhergestellt')
+                ->successNotificationTitle('Sack wiederhergestellt'),
         ];
     }
 }

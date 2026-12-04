@@ -30,9 +30,15 @@ class Bag extends Model
         return new Attribute(get: fn () => $this->herb->name.' '.$this->specification.' ('.$this->charge.')');
     }
 
+    /**
+     * Book the bag's remaining grams as waste and soft-delete it. The
+     * remainder is floored to whole grams and clamped at zero, so a bag that
+     * was already overdrawn never records negative waste and a fractional
+     * remainder is never rounded up past what is physically left.
+     */
     public function discard(): bool
     {
-        $this->update(['trashed' => $this->getCurrent()]);
+        $this->update(['trashed' => max(0, (int) floor($this->getCurrent()))]);
 
         return $this->delete();
     }

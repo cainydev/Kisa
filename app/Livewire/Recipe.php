@@ -39,18 +39,18 @@ class Recipe extends Component
 
     public function select(int $herb, ?int $bag): void
     {
-        $old = $this->bags[$herb];
+        $old = $this->bags[$herb] ?? null;
         $this->bags[$herb] = $bag;
 
         if ($this->bags[$herb] !== $old) {
             Ingredient::whereIn('bottle_position_id', $this->positions->pluck('id'))
-                ->where('herb_id', $this->herb)
+                ->where('herb_id', $herb)
                 ->delete();
 
             if ($bag !== null) {
                 $this->positions->each(fn (BottlePosition $position) => Ingredient::create([
                     'bottle_position_id' => $position->id,
-                    'herb_id' => $this->herb,
+                    'herb_id' => $herb,
                     'bag_id' => $bag,
                 ]));
             }

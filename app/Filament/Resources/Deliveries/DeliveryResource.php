@@ -83,12 +83,12 @@ class DeliveryResource extends Resource
                         Select::make('user_id')
                             ->label('Empfänger')
                             ->relationship('user', 'name')
-                            ->default(fn () => User::where('name', 'Marcus Wagner')->first()->id)
+                            ->default(fn (): ?int => User::where('name', 'Marcus Wagner')->value('id') ?? auth()->id())
                             ->required(),
                         Select::make('supplier_id')
                             ->label('Lieferant')
                             ->relationship('supplier', 'shortname')
-                            ->default(fn () => Supplier::where('shortname', 'Galke')->first()->id)
+                            ->default(fn (): ?int => Supplier::where('shortname', 'Galke')->value('id'))
                             ->live()
                             ->required(),
                         View::make('filament.deliveries.certificate-panel')
