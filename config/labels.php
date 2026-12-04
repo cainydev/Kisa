@@ -62,4 +62,18 @@ return [
         'node_binary' => env('BROWSERSHOT_NODE_BINARY'),
         'npm_binary' => env('BROWSERSHOT_NPM_BINARY'),
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | CMYK conversion binaries
+    |--------------------------------------------------------------------------
+    |
+    | Ghostscript and pdfcpu used by the CmykConverter, routed through config/
+    | for the same config:cache reason as the Browsershot binaries above.
+    */
+
+    'cmyk' => [
+        'ghostscript_binary' => env('GHOSTSCRIPT_BINARY', 'gs'),
+        'pdfcpu_binary' => env('PDFCPU_BINARY', 'pdfcpu'),
+    ],
 ];

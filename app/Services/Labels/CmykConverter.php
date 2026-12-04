@@ -163,11 +163,11 @@ class CmykConverter
 
     private function gsBinary(): string
     {
-        return env('GHOSTSCRIPT_BINARY', 'gs');
+        return config('labels.cmyk.ghostscript_binary', 'gs');
     }
 
     private function pdfcpuBinary(): string
     {
-        return env('PDFCPU_BINARY', 'pdfcpu');
+        return config('labels.cmyk.pdfcpu_binary', 'pdfcpu');
     }
 }
