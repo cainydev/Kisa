@@ -2,14 +2,18 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Catalog\Actions\PublishRecipeVersion;
+use App\Domain\Catalog\DTOs\RecipeLineInput;
 use App\Mcp\Concerns\ResolvesEntities;
+use App\Models\User;
+use DomainException;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Replace a product\'s entire recipe with the given herbs and percentages. Every herb must already exist. Warns if the percentages do not sum to 100.')]
+#[Description('Replace a product\'s entire recipe with the given herbs and percentages. Every herb must already exist and the percentages must sum to 100. Publishes a new recipe version; an unchanged recipe keeps the current version.')]
 class SetProductRecipeTool extends Tool
 {
     use ResolvesEntities;
@@ -31,22 +35,29 @@ class SetProductRecipeTool extends Tool
             return Response::error("No product found matching \"{$validated['product']}\".");
         }
 
-        $recipe = [];
+        $lines = [];
         foreach ($validated['recipe'] as $i => $row) {
             $herb = $this->resolveHerb($row['herb']);
             if ($herb === null) {
                 return Response::error('Recipe row '.($i + 1).": no herb found matching \"{$row['herb']}\".");
             }
-            $recipe[$herb->id] = ['percentage' => $row['percentage']];
+            $lines[] = new RecipeLineInput($herb->item_id, $row['percentage']);
         }
 
-        $product->herbs()->sync($recipe);
+        $actor = $request->user();
 
-        $sum = collect($recipe)->sum(fn ($r) => (float) $r['percentage']);
-        $warn = abs($sum - 100.0) > 0.01 ? ' ⚠ Rezept summiert auf '.number_format($sum, 1).'%, nicht 100%.' : '';
+        try {
+            $version = app(PublishRecipeVersion::class)->execute(
+                $product,
+                $lines,
+                $actor instanceof User ? $actor : null,
+            );
+        } catch (DomainException $e) {
+            return Response::error($e->getMessage());
+        }
 
         return Response::text(
-            "Recipe for \"{$product->name}\" replaced with ".count($recipe).' Zutaten (Summe '.number_format($sum, 1).'%).'.$warn
+            "Recipe for \"{$product->name}\" is version {$version->version} with ".count($lines).' Zutaten (Summe 100%).'
         );
     }
 

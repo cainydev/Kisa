@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Domain\Stock\Models\Lot;
+use DomainException;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -24,6 +26,41 @@ class Bag extends Model
         'bestbefore' => 'date:Y-m-d',
         'steamed' => 'date:Y-m-d',
     ];
+
+    /**
+     * Until deliveries are received through a dedicated action, every bag
+     * resolves its supplier lot from its herb, supplier and charge on creation.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (self $bag): void {
+            if ($bag->lot_id !== null) {
+                return;
+            }
+
+            $herb = Herb::find($bag->herb_id);
+            $deliverySupplierId = $bag->delivery_id !== null
+                ? Delivery::whereKey($bag->delivery_id)->value('supplier_id')
+                : null;
+            $supplierId = $deliverySupplierId ?? $herb?->supplier_id;
+
+            if ($herb === null || $supplierId === null) {
+                throw new DomainException('A bag needs a herb and a supplier to resolve its lot.');
+            }
+
+            $bag->lot_id = Lot::resolveFor(
+                itemId: $herb->item_id,
+                supplierId: $supplierId,
+                supplierLotNumber: (string) $bag->charge,
+                isOrganic: (bool) ($bag->bio ?? true),
+            )->id;
+        });
+    }
+
+    public function lot(): BelongsTo
+    {
+        return $this->belongsTo(Lot::class);
+    }
 
     public function title(): Attribute
     {

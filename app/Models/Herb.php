@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\Catalog\Models\Item;
 use App\Support\Stats\HerbStats;
 use App\Traits\CachedAttributes;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -22,6 +23,23 @@ class Herb extends Model
         return [
             'stats' => HerbStats::class,
         ];
+    }
+
+    /**
+     * Every herb owns a catalog Item; give new herbs theirs on creation.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (self $herb): void {
+            if ($herb->item_id === null) {
+                $herb->item_id = Item::createForHerb()->id;
+            }
+        });
+    }
+
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class);
     }
 
     public function toSearchableArray(): array

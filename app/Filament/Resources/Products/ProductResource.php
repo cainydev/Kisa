@@ -2,14 +2,20 @@
 
 namespace App\Filament\Resources\Products;
 
+use App\Domain\Catalog\Actions\PublishRecipeVersion;
+use App\Domain\Catalog\DTOs\RecipeLineInput;
+use App\Domain\Catalog\Models\RecipeLine;
 use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
+use App\Models\Herb;
 use App\Models\Product;
+use App\Models\RecipeIngredient;
+use App\Models\User;
 use App\Tables\Columns\VariantColumn;
+use Closure;
+use DomainException;
 use Filament\Actions\Action;
-use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
@@ -30,6 +36,7 @@ use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Validation\ValidationException;
 
 class ProductResource extends Resource
 {
@@ -108,7 +115,7 @@ class ProductResource extends Resource
                             ->prefixIconColor(fn ($state) => round($state, 1) === 100.0 ? 'success' : 'danger'),
                         Repeater::make('recipeIngredients')
                             ->addActionLabel('Neue Zutat')
-                            ->relationship()
+                            ->rule(fn (?Product $record): Closure => static::recipeRule($record))
                             ->live()
                             ->hiddenLabel()
                             ->schema([
@@ -117,7 +124,7 @@ class ProductResource extends Resource
                                         ->label('Rohstoff')
                                         ->searchable()
                                         ->required()
-                                        ->relationship('herb', 'name')
+                                        ->options(fn (): array => Herb::query()->orderBy('name')->pluck('name', 'id')->all())
                                         ->disableOptionWhen(function ($value, $state, Get $get) {
                                             return collect($get('../*.herb_id'))
                                                 ->reject(fn ($id) => $id == $state)
@@ -147,6 +154,94 @@ class ProductResource extends Resource
                     ]),
                 ])->columnSpan('full'),
             ]);
+    }
+
+    /**
+     * The recipe repeater is not bound to herb_product: recipes are written
+     * only through PublishRecipeVersion. A filled recipe must sum to 100 %, and
+     * a published recipe cannot be emptied.
+     */
+    protected static function recipeRule(?Product $record): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($record): void {
+            $lines = collect($value ?? [])->filter(fn (array $line): bool => filled($line['herb_id'] ?? null));
+
+            if ($lines->isEmpty()) {
+                if ($record?->activeRecipeVersion()->exists()) {
+                    $fail('Ein veröffentlichtes Rezept kann nicht geleert werden.');
+                }
+
+                return;
+            }
+
+            $sum = $lines->sum(fn (array $line): float => (float) ($line['percentage'] ?? 0));
+
+            if (abs($sum - 100.0) > 0.01) {
+                $fail('Das Rezept muss in Summe 100 % ergeben (aktuell '.number_format($sum, 1, ',', '.').' %).');
+            }
+        };
+    }
+
+    /**
+     * Repeater state for a product's recipe: its active version, or the legacy
+     * herb_product rows for products that were never published.
+     *
+     * @return list<array{herb_id: int, percentage: float}>
+     */
+    public static function recipeFormState(Product $product): array
+    {
+        $version = $product->activeRecipeVersion()->with('lines.item.herb')->first();
+
+        if ($version !== null) {
+            return $version->lines
+                ->map(fn (RecipeLine $line): array => [
+                    'herb_id' => $line->item->herb->id,
+                    'percentage' => (float) $line->percentage,
+                ])
+                ->values()
+                ->all();
+        }
+
+        return $product->recipeIngredients
+            ->map(fn (RecipeIngredient $ingredient): array => [
+                'herb_id' => $ingredient->herb_id,
+                'percentage' => (float) $ingredient->percentage,
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Publish the submitted repeater rows as the product's recipe. An empty
+     * recipe is left alone; the form rule stops a published one being emptied.
+     *
+     * @param  array<array-key, array{herb_id?: mixed, percentage?: mixed}>  $rows
+     *
+     * @throws ValidationException when the action rejects the recipe
+     */
+    public static function publishRecipe(Product $product, array $rows): void
+    {
+        $rows = collect($rows)->filter(fn (array $row): bool => filled($row['herb_id'] ?? null))->values();
+
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $itemIds = Herb::query()->whereKey($rows->pluck('herb_id'))->pluck('item_id', 'id');
+        $actor = auth()->user();
+
+        try {
+            app(PublishRecipeVersion::class)->execute(
+                $product,
+                $rows->map(fn (array $row): RecipeLineInput => new RecipeLineInput(
+                    (int) $itemIds->get($row['herb_id']),
+                    $row['percentage'],
+                ))->all(),
+                $actor instanceof User ? $actor : null,
+            );
+        } catch (DomainException $e) {
+            throw ValidationException::withMessages(['data.recipeIngredients' => $e->getMessage()]);
+        }
     }
 
     public static function updateSum(Get $get, Set $set): void
@@ -224,11 +319,6 @@ class ProductResource extends Resource
             ->filtersFormColumns(4)
             ->recordActions([
                 EditAction::make(),
-            ])
-            ->toolbarActions([
-                BulkActionGroup::make([
-                    DeleteBulkAction::make(),
-                ]),
             ]);
     }
 

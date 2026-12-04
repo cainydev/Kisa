@@ -2,9 +2,13 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Catalog\Actions\PublishRecipeVersion;
+use App\Domain\Catalog\DTOs\RecipeLineInput;
 use App\Mcp\Concerns\ResolvesEntities;
 use App\Models\Product;
 use App\Models\ProductType;
+use App\Models\User;
+use DomainException;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -13,7 +17,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Create a product with its type and optional recipe (herbs with percentages) in one call. The product type is matched by name. Every recipe herb must already exist. Warns if the recipe percentages do not sum to 100.')]
+#[Description('Create a product with its type and optional recipe (herbs with percentages) in one call. The product type is matched by name. Every recipe herb must already exist and the recipe percentages must sum to 100; otherwise nothing is created.')]
 class CreateProductTool extends Tool
 {
     use ResolvesEntities;
@@ -53,30 +57,31 @@ class CreateProductTool extends Tool
             if ($herb === null) {
                 return Response::error('Recipe row '.($i + 1).": no herb found matching \"{$row['herb']}\".");
             }
-            $recipe[$herb->id] = ['percentage' => $row['percentage']];
+            $recipe[] = new RecipeLineInput($herb->item_id, $row['percentage']);
         }
 
-        $product = DB::transaction(function () use ($validated, $type, $recipe): Product {
-            $product = Product::create([
-                'name' => $validated['name'],
-                'product_type_id' => $type->id,
-            ]);
+        $actor = $request->user();
 
-            if ($recipe !== []) {
-                $product->herbs()->sync($recipe);
-            }
+        try {
+            $product = DB::transaction(function () use ($validated, $type, $recipe, $actor): Product {
+                $product = Product::create([
+                    'name' => $validated['name'],
+                    'product_type_id' => $type->id,
+                ]);
 
-            return $product;
-        });
+                if ($recipe !== []) {
+                    app(PublishRecipeVersion::class)->execute($product, $recipe, $actor instanceof User ? $actor : null);
+                }
 
-        $sum = collect($recipe)->sum(fn ($r) => (float) $r['percentage']);
-        $warn = ($recipe !== [] && abs($sum - 100.0) > 0.01)
-            ? ' ⚠ Rezept summiert auf '.number_format($sum, 1).'%, nicht 100%.'
-            : '';
+                return $product;
+            });
+        } catch (DomainException $e) {
+            return Response::error("Product not created: {$e->getMessage()}");
+        }
 
         return Response::text(
             "Created product #{$product->id} \"{$product->name}\" (Typ: {$type->name}) "
-            .'mit '.count($recipe).' Rezept-Zutaten.'.$warn
+            .'mit '.count($recipe).' Rezept-Zutaten.'
         );
     }
 
@@ -88,7 +93,7 @@ class CreateProductTool extends Tool
         return [
             'name' => $schema->string()->description('Product name.')->required(),
             'type' => $schema->string()->description('Product type name, e.g. "Einzelkraut" or "Mischung nach Draht".')->required(),
-            'recipe' => $schema->array()->description('Optional recipe: list of {herb (name/id), percentage (0–100)}. Should sum to 100.'),
+            'recipe' => $schema->array()->description('Optional recipe: list of {herb (name/id), percentage (0–100)}. Must sum to 100.'),
         ];
     }
 }

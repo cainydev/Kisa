@@ -387,7 +387,7 @@ describe('products', function () {
             ->and($product->herbs()->count())->toBe(1);
     });
 
-    it('warns when the recipe does not sum to 100', function () {
+    it('rejects a recipe that does not sum to 100 without creating the product', function () {
         ProductType::create(['name' => 'Mischung', 'compound' => true]);
         Herb::factory()->create(['name' => 'Kamille']);
         Herb::factory()->create(['name' => 'Minze']);
@@ -399,7 +399,9 @@ describe('products', function () {
                 ['herb' => 'Kamille', 'percentage' => 30],
                 ['herb' => 'Minze', 'percentage' => 40],
             ],
-        ])->assertOk()->assertSee('nicht 100');
+        ])->assertHasErrors(['Product not created: Recipe shares must sum to 100 %, got 70.000 %.']);
+
+        expect(Product::where('name', 'Halbe Mischung')->exists())->toBeFalse();
     });
 });
 

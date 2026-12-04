@@ -2,6 +2,10 @@
 
 namespace App\Models;
 
+use App\Domain\Catalog\DTOs\StockSnapshot;
+use App\Domain\Catalog\Enums\StockSource;
+use App\Domain\Catalog\Enums\UnitOfMeasure;
+use App\Domain\Catalog\Models\Item;
 use App\Facades\Billbee;
 use App\Support\Stats\VariantStats;
 use BillbeeDe\BillbeeAPI\Exception\QuotaExceededException;
@@ -31,6 +35,7 @@ class Variant extends Model
     {
         return [
             'stats' => VariantStats::class,
+            'stock_synced_at' => 'immutable_datetime',
         ];
     }
 
@@ -39,6 +44,12 @@ class Variant extends Model
      */
     public static function booted(): void
     {
+        static::creating(function (Variant $variant): void {
+            if ($variant->item_id === null) {
+                $variant->item_id = Item::createForVariant()->id;
+            }
+        });
+
         static::created(function (Variant $variant) {
             try {
                 if ($billbeeProduct = $variant->fetchBillbeeProduct()) {
@@ -103,6 +114,24 @@ class Variant extends Model
         }
 
         return $billbeeProductData;
+    }
+
+    public function item(): BelongsTo
+    {
+        return $this->belongsTo(Item::class);
+    }
+
+    /**
+     * The variant's stock as last synced from Billbee, which owns it.
+     */
+    public function stockSnapshot(): StockSnapshot
+    {
+        return new StockSnapshot(
+            (float) ($this->stock ?? 0),
+            UnitOfMeasure::Piece,
+            StockSource::External,
+            $this->stock_synced_at,
+        );
     }
 
     public function product(): BelongsTo

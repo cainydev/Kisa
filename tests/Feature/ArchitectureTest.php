@@ -5,11 +5,10 @@
 | Architecture guardrails
 |--------------------------------------------------------------------------
 |
-| Baseline rules for the whole application. The App\Domain rule is enforced
-| ahead of time: Pest passes an expectation on a namespace without classes,
-| so it costs nothing today and starts guarding the boundary the moment
-| Phase 1 adds App\Domain\Stock. Module-to-module rules (e.g. which domains
-| may reach into Stock) belong here once those modules exist.
+| Baseline rules for the whole application, plus the module boundaries of
+| App\Domain: Shared depends on nothing, Catalog sits below Stock, and Stock
+| sits below Production. Rules on a namespace without classes yet (e.g.
+| App\Domain\Production) pass vacuously and start guarding once it exists.
 |
 */
 
@@ -30,4 +29,29 @@ arch('domain modules stay independent of the UI and transport layers')
         'App\Mcp',
         'Filament',
         'Livewire',
+    ]);
+
+arch('the shared kernel depends on no domain module or legacy model')
+    ->expect('App\Domain\Shared')
+    ->not->toUse([
+        'App\Domain\Catalog',
+        'App\Domain\Stock',
+        'App\Domain\Production',
+        'App\Models',
+        'BillbeeDe',
+    ]);
+
+arch('the catalog does not reach into stock or production')
+    ->expect('App\Domain\Catalog')
+    ->not->toUse([
+        'App\Domain\Stock',
+        'App\Domain\Production',
+        'BillbeeDe',
+    ]);
+
+arch('stock does not reach into production')
+    ->expect('App\Domain\Stock')
+    ->not->toUse([
+        'App\Domain\Production',
+        'BillbeeDe',
     ]);

@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Catalog\Models\Item;
 use App\Models\Bag;
 use App\Models\Bottle;
 use App\Models\BottlePosition;
@@ -130,7 +131,9 @@ function teaVariant(string $name, array $recipe, int $size = 100, int $stock = 0
         $product->herbs()->attach($herbId, ['percentage' => $percentage]);
     }
 
+    // createQuietly skips the creating hook that provisions the catalog Item.
     return Variant::createQuietly([
+        'item_id' => Item::createForVariant()->id,
         'product_id' => $product->id,
         'sku' => 'CHAR-'.$product->id,
         'size' => $size,

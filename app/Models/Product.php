@@ -2,10 +2,12 @@
 
 namespace App\Models;
 
+use App\Domain\Catalog\Models\RecipeVersion;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 /**
@@ -60,6 +62,25 @@ class Product extends Model
     public function variants(): HasMany
     {
         return $this->hasMany(Variant::class);
+    }
+
+    /**
+     * Every published revision of this product's recipe.
+     */
+    public function recipeVersions(): HasMany
+    {
+        return $this->hasMany(RecipeVersion::class);
+    }
+
+    /**
+     * The recipe version currently in force, i.e. not yet superseded.
+     */
+    public function activeRecipeVersion(): HasOne
+    {
+        return $this->hasOne(RecipeVersion::class)->ofMany(
+            ['version' => 'max'],
+            fn ($query) => $query->whereNull('superseded_at'),
+        );
     }
 
     public function herbs(): BelongsToMany
