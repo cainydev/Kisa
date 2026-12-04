@@ -1,6 +1,17 @@
 <?php
 
+use App\Models\Bag;
+use App\Models\Bottle;
+use App\Models\BottlePosition;
 use App\Models\Certificate;
+use App\Models\Delivery;
+use App\Models\Herb;
+use App\Models\Ingredient;
+use App\Models\Product;
+use App\Models\ProductType;
+use App\Models\Supplier;
+use App\Models\User;
+use App\Models\Variant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -41,3 +52,126 @@ expect()->extend('toBeCertificate', function (Certificate $expected) {
 
     return $this;
 });
+
+/*
+|--------------------------------------------------------------------------
+| Stock & traceability fixtures
+|--------------------------------------------------------------------------
+|
+| Deterministic builders for the delivery → bag → bottling chain. They skip
+| the BagFactory's random afterCreating discard and the Variant created hook
+| that calls Billbee, so the characterization tests never depend on chance
+| or the network.
+|
+*/
+
+/**
+ * The user that receives deliveries and runs bottlings in fixtures. User has
+ * no factory, so it is created directly.
+ */
+function operatorUser(): User
+{
+    return User::first() ?? User::create([
+        'name' => 'Operator',
+        'email' => 'operator@example.test',
+        'password' => bcrypt('secret'),
+    ]);
+}
+
+function herbNamed(string $name): Herb
+{
+    return Herb::factory()->create(['name' => $name, 'fullname' => $name]);
+}
+
+/**
+ * An active bag of the herb with nothing trashed yet.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function bagOf(Herb $herb, int $size, array $attributes = []): Bag
+{
+    $bag = Bag::factory()->make([
+        'herb_id' => $herb->id,
+        'size' => $size,
+        'trashed' => 0,
+        'bio' => true,
+        ...$attributes,
+    ]);
+    $bag->save();
+
+    return $bag->fresh();
+}
+
+function deliveryOn(string $date, ?Supplier $supplier = null): Delivery
+{
+    return Delivery::factory()->create([
+        'delivered_date' => $date,
+        'supplier_id' => ($supplier ?? Supplier::factory()->create())->id,
+        'user_id' => operatorUser()->id,
+    ]);
+}
+
+/**
+ * A variant of a new product blended from the given herbs, created without
+ * the Billbee lookup.
+ *
+ * @param  array<int, float>  $recipe  herb id => percentage
+ */
+function teaVariant(string $name, array $recipe, int $size = 100, int $stock = 0): Variant
+{
+    $compound = count($recipe) > 1;
+    $type = ProductType::firstOrCreate(
+        ['name' => $compound ? 'Mischung' : 'Einzelkraut'],
+        ['compound' => $compound],
+    );
+    $product = Product::create(['name' => $name, 'product_type_id' => $type->id]);
+
+    foreach ($recipe as $herbId => $percentage) {
+        $product->herbs()->attach($herbId, ['percentage' => $percentage]);
+    }
+
+    return Variant::createQuietly([
+        'product_id' => $product->id,
+        'sku' => 'CHAR-'.$product->id,
+        'size' => $size,
+        'stock' => $stock,
+    ]);
+}
+
+/**
+ * Bottle units of the variant on a date, drawing each herb from the given bag.
+ * Grams default to the recipe share; pass bag id => grams to override.
+ *
+ * @param  list<Bag>  $bags
+ * @param  array<int, float>  $amounts
+ */
+function bottleFrom(Variant $variant, int $count, string $date, array $bags, array $amounts = []): BottlePosition
+{
+    $bottle = Bottle::create([
+        'user_id' => operatorUser()->id,
+        'date' => $date,
+        'note' => 'Charakterisierung',
+    ]);
+
+    $position = BottlePosition::create([
+        'bottle_id' => $bottle->id,
+        'variant_id' => $variant->id,
+        'count' => $count,
+    ]);
+
+    foreach ($bags as $bag) {
+        Ingredient::create([
+            'bottle_position_id' => $position->id,
+            'herb_id' => $bag->herb_id,
+            'bag_id' => $bag->id,
+            'amount' => $amounts[$bag->id] ?? null,
+        ]);
+    }
+
+    // Single-herb fillings take the bag's charge, which only exists once the
+    // ingredient is linked; the app recomputes it at upload the same way.
+    $position = $position->fresh();
+    $position->update(['charge' => $position->getCharge()]);
+
+    return $position->fresh();
+}
