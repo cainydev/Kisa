@@ -98,4 +98,21 @@ class Lot extends Model
     {
         return $this->hasMany(Bag::class)->withTrashed();
     }
+
+    /**
+     * This lot's materialised stock per location. Read-only: balances
+     * change only through the InventoryLedger.
+     */
+    public function stockBalances(): HasMany
+    {
+        return $this->hasMany(StockBalance::class);
+    }
+
+    /**
+     * Every ledger movement of this lot.
+     */
+    public function ledgerEntries(): HasMany
+    {
+        return $this->hasMany(StockLedgerEntry::class);
+    }
 }

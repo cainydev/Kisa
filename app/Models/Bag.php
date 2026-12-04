@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Domain\Stock\Models\Lot;
+use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockLedgerEntry;
 use DomainException;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -60,6 +62,23 @@ class Bag extends Model
     public function lot(): BelongsTo
     {
         return $this->belongsTo(Lot::class);
+    }
+
+    /**
+     * This sack's materialised stock per location. Read-only: balances
+     * change only through the InventoryLedger.
+     */
+    public function stockBalances(): HasMany
+    {
+        return $this->hasMany(StockBalance::class);
+    }
+
+    /**
+     * Every ledger movement of this sack.
+     */
+    public function ledgerEntries(): HasMany
+    {
+        return $this->hasMany(StockLedgerEntry::class);
     }
 
     public function title(): Attribute
