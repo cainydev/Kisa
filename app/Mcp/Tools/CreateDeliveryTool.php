@@ -2,20 +2,21 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Stock\Actions\ReceiveDelivery;
+use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Stock\Enums\ActorSource;
 use App\Mcp\Concerns\ResolvesEntities;
-use App\Models\Delivery;
 use App\Models\User;
-use App\Services\Traceability\CertificateSnapshotter;
+use DomainException;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Create a delivery of herb charges from a supplier in one call: the delivery plus all its bags (each herb resolved by name), then automatically resolve and freeze the supplier\'s organic certificate valid on the delivery date. Reports which certificate was attached, or warns if none covers the date. Every herb must already exist.')]
+#[Description('Create a delivery of herb charges from a supplier in one call: the delivery plus all its bags (each herb resolved by name), then automatically resolve and freeze the supplier\'s organic certificate valid on the delivery date. The goods are received into quarantine until the inbound inspection is released. Reports which certificate was attached, or warns if none covers the date. Every herb must already exist.')]
 class CreateDeliveryTool extends Tool
 {
     use ResolvesEntities;
@@ -56,40 +57,39 @@ class CreateDeliveryTool extends Tool
             $resolved[$i] = $herb;
         }
 
-        $user = User::query()->orderBy('id')->first();
+        $actor = $request->user() instanceof User ? $request->user() : null;
 
-        $delivery = DB::transaction(function () use ($validated, $supplier, $resolved, $user): Delivery {
-            $delivery = Delivery::create([
-                'supplier_id' => $supplier->id,
-                'user_id' => $user?->id,
-                'delivered_date' => Carbon::parse($validated['delivered_date'])->toDateString(),
-                'bio_inspection' => ['approved' => false],
-            ]);
+        try {
+            $delivery = app(ReceiveDelivery::class)->execute(
+                supplierId: $supplier->id,
+                deliveredDate: Carbon::parse($validated['delivered_date']),
+                bioInspection: ['approved' => false],
+                bags: collect($validated['bags'])
+                    ->map(fn (array $bag, int $i): ReceivedBagInput => new ReceivedBagInput(
+                        herbId: $resolved[$i]->id,
+                        charge: $bag['charge'],
+                        sizeGrams: $bag['size_grams'],
+                        bio: $bag['bio'] ?? true,
+                        specification: $bag['specification'] ?? '',
+                        bestBefore: isset($bag['best_before']) ? Carbon::parse($bag['best_before']) : null,
+                    ))
+                    ->all(),
+                recipientUserId: $actor?->id ?? User::query()->orderBy('id')->value('id'),
+                actor: $actor,
+                actorSource: ActorSource::Mcp,
+            );
+        } catch (DomainException $e) {
+            return Response::error($e->getMessage());
+        }
 
-            foreach ($validated['bags'] as $i => $bag) {
-                $delivery->bags()->create([
-                    'herb_id' => $resolved[$i]->id,
-                    'charge' => $bag['charge'],
-                    'size' => (int) $bag['size_grams'],
-                    'bio' => $bag['bio'] ?? true,
-                    'specification' => $bag['specification'] ?? '',
-                    'bestbefore' => isset($bag['best_before'])
-                        ? Carbon::parse($bag['best_before'])->toDateString()
-                        : now()->addYears(2)->toDateString(),
-                ]);
-            }
-
-            return $delivery;
-        });
-
-        $certificate = app(CertificateSnapshotter::class)->snapshotFromSupplier($delivery->refresh());
+        $certificate = $delivery->certificateSummary();
 
         $bagList = collect($validated['bags'])
             ->map(fn (array $b, int $i): string => "  • {$resolved[$i]->name} — Charge {$b['charge']}, ".Number::kilos($b['size_grams']))
             ->implode("\n");
 
         $certLine = $certificate !== null
-            ? "✓ Zertifikat {$certificate->certificate_number} ({$certificate->bioInspector?->label}) automatisch eingefroren."
+            ? "✓ Zertifikat {$certificate['certificate_number']} ({$certificate['control_body_code']}) automatisch eingefroren."
             : "⚠ Kein gültiges Zertifikat für {$supplier->shortname} zum {$delivery->delivered_date->format('d.m.Y')}. "
                 .'Die Lieferung wurde ohne Zertifikat angelegt; es kann später nachgetragen werden.';
 

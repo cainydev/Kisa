@@ -32,11 +32,6 @@ beforeEach(function () {
     $this->sackB = bagOf($this->kamille, 1000, ['charge' => 'K-1']);
 });
 
-function locationId(LocationCode $code): int
-{
-    return StockLocation::byCode($code)->id;
-}
-
 /**
  * @param  array<string, mixed>  $overrides
  */
@@ -69,13 +64,6 @@ function postStock(StockDocumentType $type, array $lines, ?StockMovementReason $
 function receiveSack(Bag $bag, int|float|string $quantity, LocationCode $into = LocationCode::Warehouse): StockDocument
 {
     return postStock(StockDocumentType::Receipt, [sackLine($bag, $quantity, LocationCode::Supplier, $into)]);
-}
-
-function sackOnHand(Bag $bag, LocationCode $at = LocationCode::Warehouse): string
-{
-    $balance = StockBalance::where('balance_key', StockBalance::makeKey(locationId($at), $bag->herb->item_id, $bag->lot_id, $bag->id))->first();
-
-    return $balance === null ? '0.000' : Thousandths::format(Thousandths::parse($balance->getRawOriginal('quantity_on_hand')));
 }
 
 function documentSum(StockDocument $document): int

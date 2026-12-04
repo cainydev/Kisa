@@ -10,8 +10,6 @@ use App\Filament\Resources\Suppliers\SupplierResource;
 use App\Models\Delivery;
 use App\Models\Supplier;
 use App\Models\User;
-use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -89,6 +87,10 @@ class DeliveryResource extends Resource
                             ->label('Lieferant')
                             ->relationship('supplier', 'shortname')
                             ->default(fn (): ?int => Supplier::where('shortname', 'Galke')->value('id'))
+                            ->disabled(fn (?Delivery $record): bool => (bool) $record?->bags()->withTrashed()->exists())
+                            ->helperText(fn (?Delivery $record): ?string => $record?->bags()->withTrashed()->exists()
+                                ? 'Gebinde sind bereits erfasst; der Lieferant ist festgeschrieben.'
+                                : null)
                             ->live()
                             ->required(),
                         View::make('filament.deliveries.certificate-panel')
@@ -306,11 +308,7 @@ class DeliveryResource extends Resource
             ->recordActions([
                 EditAction::make(),
             ])
-            ->toolbarActions([
-                BulkActionGroup::make([
-                    DeleteBulkAction::make(),
-                ]),
-            ]);
+            ->toolbarActions([]);
     }
 
     public static function getRelations(): array

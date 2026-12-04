@@ -1,6 +1,11 @@
 <?php
 
 use App\Domain\Catalog\Models\Item;
+use App\Domain\Stock\Enums\LocationCode;
+use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockLocation;
+use App\Domain\Stock\Services\InventoryLedger;
+use App\Domain\Stock\Support\Thousandths;
 use App\Models\Bag;
 use App\Models\Bottle;
 use App\Models\BottlePosition;
@@ -177,4 +182,33 @@ function bottleFrom(Variant $variant, int $count, string $date, array $bags, arr
     $position->update(['charge' => $position->getCharge()]);
 
     return $position->fresh();
+}
+
+/*
+|--------------------------------------------------------------------------
+| Stock ledger helpers
+|--------------------------------------------------------------------------
+*/
+
+function locationId(LocationCode $code): int
+{
+    return StockLocation::byCode($code)->id;
+}
+
+/**
+ * The ledger balance of a sack at one location, as a DECIMAL(12,3) string.
+ */
+function sackOnHand(Bag $bag, LocationCode $at = LocationCode::Warehouse): string
+{
+    $balance = StockBalance::where('balance_key', StockBalance::makeKey(locationId($at), $bag->herb->item_id, $bag->lot_id, $bag->id))->first();
+
+    return $balance === null ? '0.000' : Thousandths::format(Thousandths::parse($balance->getRawOriginal('quantity_on_hand')));
+}
+
+/**
+ * Assert the whole ledger still balances.
+ */
+function expectLedgerReconciles(): void
+{
+    expect(app(InventoryLedger::class)->reconcile())->toBe([]);
 }

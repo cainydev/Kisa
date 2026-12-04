@@ -2,17 +2,21 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Stock\Actions\AddContainersToDelivery;
+use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Stock\Enums\ActorSource;
 use App\Mcp\Concerns\ResolvesEntities;
 use App\Models\Delivery;
+use App\Models\User;
+use DomainException;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Append one or more herb charges (bags) to an existing delivery. Each herb is resolved by name and must already exist.')]
+#[Description('Append one or more herb charges (bags) to an existing delivery. Each herb is resolved by name and must already exist. The bags are received into the warehouse when the delivery is released, otherwise into quarantine.')]
 class AddBagsToDeliveryTool extends Tool
 {
     use ResolvesEntities;
@@ -47,20 +51,25 @@ class AddBagsToDeliveryTool extends Tool
             $resolved[$i] = $herb;
         }
 
-        DB::transaction(function () use ($validated, $delivery, $resolved): void {
-            foreach ($validated['bags'] as $i => $bag) {
-                $delivery->bags()->create([
-                    'herb_id' => $resolved[$i]->id,
-                    'charge' => $bag['charge'],
-                    'size' => (int) $bag['size_grams'],
-                    'bio' => $bag['bio'] ?? true,
-                    'specification' => $bag['specification'] ?? '',
-                    'bestbefore' => isset($bag['best_before'])
-                        ? Carbon::parse($bag['best_before'])->toDateString()
-                        : now()->addYears(2)->toDateString(),
-                ]);
-            }
-        });
+        try {
+            app(AddContainersToDelivery::class)->execute(
+                $delivery,
+                collect($validated['bags'])
+                    ->map(fn (array $bag, int $i): ReceivedBagInput => new ReceivedBagInput(
+                        herbId: $resolved[$i]->id,
+                        charge: $bag['charge'],
+                        sizeGrams: $bag['size_grams'],
+                        bio: $bag['bio'] ?? true,
+                        specification: $bag['specification'] ?? '',
+                        bestBefore: isset($bag['best_before']) ? Carbon::parse($bag['best_before']) : null,
+                    ))
+                    ->all(),
+                $request->user() instanceof User ? $request->user() : null,
+                ActorSource::Mcp,
+            );
+        } catch (DomainException $e) {
+            return Response::error($e->getMessage());
+        }
 
         $added = collect($validated['bags'])
             ->map(fn (array $b, int $i): string => "  • {$resolved[$i]->name} — Charge {$b['charge']}")

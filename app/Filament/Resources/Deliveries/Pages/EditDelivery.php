@@ -2,32 +2,50 @@
 
 namespace App\Filament\Resources\Deliveries\Pages;
 
+use App\Domain\Stock\Actions\UpdateDelivery;
+use App\Domain\Stock\Enums\ActorSource;
 use App\Filament\Resources\Deliveries\DeliveryResource;
-use App\Services\Traceability\CertificateSnapshotter;
+use App\Models\Delivery;
+use App\Models\User;
+use DomainException;
 use Filament\Actions;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
+use Filament\Notifications\Notification;
 use Filament\Resources\Pages\EditRecord;
+use Filament\Support\Exceptions\Halt;
+use Illuminate\Database\Eloquent\Model;
 
 class EditDelivery extends EditRecord
 {
     protected static string $resource = DeliveryResource::class;
 
     /**
-     * On save, if the delivery has no certificate snapshot, try to resolve and
-     * attach the one valid for its supplier + date. This covers deliveries
-     * created before a covering certificate existed: once the certificate is
-     * added to the supplier, simply re-saving the delivery attaches it. When
-     * the supplier or date changed, the model already re-resolves the snapshot,
-     * so this only fills a genuinely empty one.
+     * Save through UpdateDelivery: it re-resolves the certificate when the
+     * supplier or date changed, attaches one to a delivery that has none yet
+     * (so re-saving picks up a certificate added later), and releases the
+     * quarantined goods when the inspection is approved.
+     *
+     * @param  Delivery  $record
+     * @param  array<string, mixed>  $data
+     *
+     * @throws Halt when the change is not allowed
      */
+    protected function handleRecordUpdate(Model $record, array $data): Model
+    {
+        $actor = auth()->user();
+
+        try {
+            return app(UpdateDelivery::class)->execute($record, $data, $actor instanceof User ? $actor : null, ActorSource::Ui);
+        } catch (DomainException $e) {
+            Notification::make()->danger()->title('Lieferung nicht gespeichert')->body($e->getMessage())->send();
+
+            throw new Halt;
+        }
+    }
+
     protected function afterSave(): void
     {
-        if ($this->record->certificateSummary() !== null) {
-            return;
-        }
-
-        app(CertificateSnapshotter::class)->snapshotFromSupplier($this->record);
         $this->refreshFormData(['certificate_snapshot']);
     }
 
@@ -49,7 +67,9 @@ class EditDelivery extends EditRecord
         return [
             $this->getSaveFormAction()->formId('form'),
             $this->getCancelFormAction()->formId('form'),
-            DeleteAction::make(),
+            // Sacks are posted to the ledger; a delivery that has any is audit history.
+            DeleteAction::make()
+                ->hidden(fn (Delivery $record): bool => $record->bags()->withTrashed()->exists()),
         ];
     }
 }

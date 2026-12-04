@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Enums\CertificateActivity;
 use App\Enums\ProductCategory;
-use App\Services\Traceability\CertificateSnapshotter;
 use App\Support\Traceability\BioInspection;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -29,39 +28,6 @@ class Delivery extends Model implements HasMedia
         'bio_inspection' => 'array',
         'certificate_snapshot' => 'array',
     ];
-
-    /**
-     * Guards the certificate re-resolve against re-entrancy: the resnapshot
-     * itself saves the delivery, which would otherwise fire this hook again.
-     */
-    protected static bool $resnapshotting = false;
-
-    /**
-     * When a delivery's supplier or delivery date changes, any existing
-     * certificate snapshot was resolved against the old supplier/date and is
-     * now stale. Re-resolve it against the new values so the frozen record can
-     * never contradict the delivery it belongs to.
-     */
-    protected static function booted(): void
-    {
-        static::updated(function (Delivery $delivery): void {
-            if (static::$resnapshotting) {
-                return;
-            }
-
-            if (! $delivery->wasChanged(['supplier_id', 'delivered_date'])) {
-                return;
-            }
-
-            static::$resnapshotting = true;
-
-            try {
-                app(CertificateSnapshotter::class)->resnapshot($delivery);
-            } finally {
-                static::$resnapshotting = false;
-            }
-        });
-    }
 
     public function registerMediaCollections(): void
     {

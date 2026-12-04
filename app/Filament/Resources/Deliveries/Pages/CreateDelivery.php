@@ -2,13 +2,16 @@
 
 namespace App\Filament\Resources\Deliveries\Pages;
 
+use App\Domain\Stock\Actions\ReceiveDelivery;
+use App\Domain\Stock\Enums\ActorSource;
 use App\Filament\Resources\Deliveries\DeliveryResource;
 use App\Models\Supplier;
-use App\Services\Traceability\CertificateSnapshotter;
+use App\Models\User;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 
 class CreateDelivery extends CreateRecord
@@ -16,13 +19,25 @@ class CreateDelivery extends CreateRecord
     protected static string $resource = DeliveryResource::class;
 
     /**
-     * Auto-attach the supplier's valid organic certificate as a frozen
-     * snapshot on the new delivery. A missing certificate is expected for
-     * many deliveries, so it is silently skipped and can be backfilled later.
+     * Record the delivery through ReceiveDelivery, which also freezes the
+     * supplier's valid organic certificate onto it. A missing certificate is
+     * expected for many deliveries and can be attached later by re-saving.
+     * Sacks are added afterwards in the Positionen tab.
+     *
+     * @param  array<string, mixed>  $data
      */
-    protected function afterCreate(): void
+    protected function handleRecordCreation(array $data): Model
     {
-        app(CertificateSnapshotter::class)->snapshotFromSupplier($this->record);
+        $actor = auth()->user();
+
+        return app(ReceiveDelivery::class)->execute(
+            supplierId: (int) $data['supplier_id'],
+            deliveredDate: Carbon::parse($data['delivered_date']),
+            bioInspection: $data['bio_inspection'] ?? [],
+            recipientUserId: isset($data['user_id']) ? (int) $data['user_id'] : null,
+            actor: $actor instanceof User ? $actor : null,
+            actorSource: ActorSource::Ui,
+        );
     }
 
     /**

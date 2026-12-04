@@ -2,9 +2,12 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Stock\Actions\CloseEmptyContainer;
+use App\Domain\Stock\Enums\ActorSource;
+use App\Domain\Stock\Enums\StockMovementReason;
 use App\Models\Bag;
+use App\Models\User;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -27,6 +30,7 @@ class DiscardBagsTool extends Tool
 
         $bags = Bag::withTrashed()->with('herb')->whereIn('id', $ids)->get()->keyBy('id');
 
+        $actor = $request->user() instanceof User ? $request->user() : null;
         $discarded = [];
         $skipped = [];
 
@@ -48,7 +52,12 @@ class DiscardBagsTool extends Tool
             $remaining = Number::kilos($bag->getCurrentWithTrashed());
             $lastUsed = $bag->lastBottledAt()?->format('d.m.Y') ?? 'nie';
 
-            DB::transaction(fn () => $bag->discard());
+            app(CloseEmptyContainer::class)->execute(
+                $bag,
+                StockMovementReason::Discard,
+                actor: $actor,
+                actorSource: ActorSource::Mcp,
+            );
 
             $discarded[] = "#{$id} Charge {$bag->charge} ({$bag->herb?->name}): {$remaining} entsorgt, zuletzt abgefüllt {$lastUsed}";
         }

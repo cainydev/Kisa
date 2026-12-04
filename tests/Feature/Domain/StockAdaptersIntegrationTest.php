@@ -1,0 +1,363 @@
+<?php
+
+use App\Domain\Stock\Actions\ReceiveDelivery;
+use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Stock\Enums\ActorSource;
+use App\Domain\Stock\Enums\LocationCode;
+use App\Domain\Stock\Enums\LotStatus;
+use App\Domain\Stock\Enums\StockDocumentType;
+use App\Domain\Stock\Enums\StockMovementReason;
+use App\Domain\Stock\Models\StockDocument;
+use App\Filament\Resources\Bags\Pages\EditBag;
+use App\Filament\Resources\Deliveries\Pages\CreateDelivery;
+use App\Filament\Resources\Deliveries\Pages\EditDelivery;
+use App\Filament\Resources\Deliveries\RelationManagers\BagsRelationManager;
+use App\Mcp\Servers\KisServer;
+use App\Mcp\Tools\AddBagsToDeliveryTool;
+use App\Mcp\Tools\CreateDeliveryTool;
+use App\Mcp\Tools\DiscardBagsTool;
+use App\Models\Bag;
+use App\Models\BioInspector;
+use App\Models\Certificate;
+use App\Models\Delivery;
+use App\Models\Supplier;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Filament\Actions\Testing\TestAction;
+use Livewire\Features\SupportTesting\Testable;
+use Livewire\Livewire;
+
+beforeEach(function () {
+    CarbonImmutable::setTestNow('2026-12-04 09:00:00');
+
+    $this->galke = Supplier::factory()->create(['shortname' => 'Galke']);
+    Certificate::factory()->for($this->galke)->create([
+        'bio_inspector_id' => BioInspector::factory()->create(['label' => 'DE-ÖKO-039'])->id,
+        'certificate_number' => 'GALKE-2026',
+        'valid_from' => '2026-01-01',
+        'valid_until' => '2026-12-31',
+        'issued_at' => '2026-01-01',
+    ]);
+    $this->kamille = herbNamed('Kamille');
+    $this->operator = operatorUser();
+});
+
+afterEach(function () {
+    expectLedgerReconciles();
+});
+
+/**
+ * A delivery with one 1000 g Kamille sack, released or held.
+ */
+function stockedDelivery(bool $approved, string $charge = 'K-1'): Delivery
+{
+    return app(ReceiveDelivery::class)->execute(
+        supplierId: test()->galke->id,
+        deliveredDate: CarbonImmutable::parse('2026-11-02'),
+        bioInspection: ['approved' => $approved, 'date' => '2026-11-02'],
+        bags: [new ReceivedBagInput(herbId: test()->kamille->id, charge: $charge, sizeGrams: 1000)],
+        recipientUserId: operatorUser()->id,
+    );
+}
+
+function sacksOf(Delivery $delivery): Testable
+{
+    return Livewire::test(BagsRelationManager::class, ['ownerRecord' => $delivery, 'pageClass' => EditDelivery::class]);
+}
+
+function bagPage(Bag $bag): Testable
+{
+    return Livewire::test(EditBag::class, ['record' => $bag->id]);
+}
+
+describe('mcp tools', function () {
+    it('receives a created delivery into quarantine as the calling user', function () {
+        $user = User::create(['name' => 'Agentin', 'email' => 'agentin@example.test', 'password' => bcrypt('secret')]);
+
+        KisServer::actingAs($user)->tool(CreateDeliveryTool::class, [
+            'supplier' => 'Galke',
+            'delivered_date' => '2026-11-02',
+            'bags' => [['herb' => 'Kamille', 'charge' => 'CH-1', 'size_grams' => 2500]],
+        ])->assertOk()->assertSee('GALKE-2026');
+
+        $delivery = Delivery::sole();
+        $receipt = StockDocument::sole();
+        $bag = $delivery->bags->first();
+
+        expect($delivery->user_id)->toBe($user->id)
+            ->and($delivery->frozenOekoCode())->toBe('DE-ÖKO-039')
+            ->and($receipt->actor_source)->toBe(ActorSource::Mcp)
+            ->and($receipt->actor_id)->toBe($user->id)
+            ->and(sackOnHand($bag, LocationCode::Quarantine))->toBe('2500.000')
+            ->and($bag->lot->status)->toBe(LotStatus::QualityInspection);
+    });
+
+    it('falls back to the first user as recipient without a caller', function () {
+        KisServer::tool(CreateDeliveryTool::class, [
+            'supplier' => 'Galke',
+            'delivered_date' => '2026-11-02',
+            'bags' => [['herb' => 'Kamille', 'charge' => 'CH-1', 'size_grams' => 1000]],
+        ])->assertOk();
+
+        expect(Delivery::sole()->user_id)->toBe($this->operator->id)
+            ->and(StockDocument::sole()->actor_id)->toBeNull();
+    });
+
+    it('reports sacks that are not whole grams without creating anything', function () {
+        KisServer::tool(CreateDeliveryTool::class, [
+            'supplier' => 'Galke',
+            'delivered_date' => '2026-11-02',
+            'bags' => [['herb' => 'Kamille', 'charge' => 'CH-1', 'size_grams' => 999.5]],
+        ])->assertHasErrors(['Gebinde 1: Die Gebindegröße muss eine positive Zahl ganzer Gramm sein, nicht 999.5.']);
+
+        expect(Delivery::count())->toBe(0)
+            ->and(Bag::count())->toBe(0);
+    });
+
+    it('receives added sacks through the ledger', function () {
+        $delivery = stockedDelivery(approved: true);
+
+        KisServer::actingAs($this->operator)->tool(AddBagsToDeliveryTool::class, [
+            'delivery_id' => $delivery->id,
+            'bags' => [['herb' => 'Kamille', 'charge' => 'K-2', 'size_grams' => 750]],
+        ])->assertOk()->assertSee('Added 1 Gebinde');
+
+        $receipt = StockDocument::latest('id')->first();
+        $bag = Bag::where('charge', 'K-2')->sole();
+
+        expect($receipt->actor_source)->toBe(ActorSource::Mcp)
+            ->and($receipt->actor_id)->toBe($this->operator->id)
+            ->and(sackOnHand($bag))->toBe('750.000');
+    });
+
+    it('discards sacks through the ledger', function () {
+        $bag = stockedDelivery(approved: true)->bags->first();
+
+        KisServer::actingAs($this->operator)->tool(DiscardBagsTool::class, ['bag_ids' => [$bag->id]])
+            ->assertOk()
+            ->assertSee('Entsorgt (1)');
+
+        $loss = StockDocument::where('type', StockDocumentType::Loss->value)->sole();
+
+        expect($loss->reason)->toBe(StockMovementReason::Discard)
+            ->and($loss->actor_source)->toBe(ActorSource::Mcp)
+            ->and(sackOnHand($bag))->toBe('0.000')
+            ->and(Bag::withTrashed()->find($bag->id)->trashed())->toBeTrue();
+    });
+});
+
+describe('delivery pages', function () {
+    beforeEach(function () {
+        $this->actingAs($this->operator);
+    });
+
+    it('creates a delivery with its frozen certificate', function () {
+        Livewire::test(CreateDelivery::class)
+            ->fillForm([
+                'delivered_date' => '2026-11-02',
+                'user_id' => $this->operator->id,
+                'supplier_id' => $this->galke->id,
+                'bio_inspection.date' => '2026-11-02',
+                'bio_inspection.approved' => false,
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $delivery = Delivery::sole();
+
+        expect($delivery->supplier_id)->toBe($this->galke->id)
+            ->and($delivery->bioInspection()->isApproved())->toBeFalse()
+            ->and($delivery->certificateSummary()['certificate_number'])->toBe('GALKE-2026');
+    });
+
+    it('releases quarantined sacks when the inspection is approved', function () {
+        $delivery = stockedDelivery(approved: false);
+
+        Livewire::test(EditDelivery::class, ['record' => $delivery->id])
+            ->fillForm(['bio_inspection.approved' => true])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $bag = $delivery->bags->first();
+        $transfer = StockDocument::where('type', StockDocumentType::Transfer->value)->sole();
+
+        expect(sackOnHand($bag))->toBe('1000.000')
+            ->and($transfer->actor_id)->toBe($this->operator->id)
+            ->and($transfer->actor_source)->toBe(ActorSource::Ui);
+    });
+
+    it('locks the supplier and hides delete once sacks exist', function () {
+        Livewire::test(EditDelivery::class, ['record' => stockedDelivery(approved: true)->id])
+            ->assertFormFieldIsDisabled('supplier_id')
+            ->assertActionHidden('delete');
+    });
+
+    it('lets an empty delivery change supplier and be deleted', function () {
+        $delivery = app(ReceiveDelivery::class)->execute($this->galke->id, CarbonImmutable::parse('2026-11-02'), ['approved' => true], recipientUserId: $this->operator->id);
+
+        Livewire::test(EditDelivery::class, ['record' => $delivery->id])
+            ->assertFormFieldIsEnabled('supplier_id')
+            ->assertActionVisible('delete');
+    });
+});
+
+describe('delivery sacks', function () {
+    beforeEach(function () {
+        $this->actingAs($this->operator);
+        $this->delivery = stockedDelivery(approved: true);
+    });
+
+    it('receives a new sack through the ledger', function () {
+        sacksOf($this->delivery)
+            ->callAction(TestAction::make('create')->table(), [
+                'herb_id' => $this->kamille->id,
+                'specification' => 'geschnitten',
+                'charge' => 'K-9',
+                'size' => 1500,
+                'bestbefore' => '2028-06-30',
+                'bio' => true,
+            ])
+            ->assertHasNoFormErrors();
+
+        $bag = Bag::where('charge', 'K-9')->sole();
+
+        expect($bag->delivery_id)->toBe($this->delivery->id)
+            ->and($bag->bestbefore->toDateString())->toBe('2028-06-30')
+            ->and(sackOnHand($bag))->toBe('1500.000')
+            ->and(StockDocument::latest('id')->first()->actor_id)->toBe($this->operator->id);
+    });
+
+    it('discards a sack through the ledger', function () {
+        $bag = $this->delivery->bags->first();
+
+        sacksOf($this->delivery)->callAction(TestAction::make('delete')->table($bag));
+
+        expect(sackOnHand($bag))->toBe('0.000')
+            ->and(Bag::withTrashed()->find($bag->id)->trashed())->toBeTrue();
+    });
+
+    it('locks herb, charge and size of a posted sack and hides its restore', function () {
+        $bag = $this->delivery->bags->first();
+
+        sacksOf($this->delivery)
+            ->mountAction(TestAction::make('edit')->table($bag))
+            ->assertFormFieldIsDisabled('herb_id')
+            ->assertFormFieldIsDisabled('charge')
+            ->assertFormFieldIsDisabled('size')
+            ->assertFormFieldIsEnabled('bestbefore');
+
+        $bag->discard();
+
+        sacksOf($this->delivery)->assertActionHidden(TestAction::make('restore')->table($bag));
+    });
+});
+
+describe('bag page', function () {
+    beforeEach(function () {
+        $this->actingAs($this->operator);
+        $this->bag = stockedDelivery(approved: true)->bags->first();
+    });
+
+    it('closes an empty sack as fill variance', function () {
+        bagPage($this->bag)->callAction('closeEmpty')->assertNotified('Sack geschlossen');
+
+        $loss = StockDocument::where('type', StockDocumentType::Loss->value)->sole();
+
+        expect($loss->reason)->toBe(StockMovementReason::FillVariance)
+            ->and(sackOnHand($this->bag))->toBe('0.000')
+            ->and(Bag::withTrashed()->find($this->bag->id)->trashed())->toBeTrue();
+    });
+
+    it('books a loss', function () {
+        bagPage($this->bag)
+            ->callAction('recordLoss', [
+                'quantity' => 40,
+                'reason' => StockMovementReason::Sample->value,
+                'occurred_at' => '2026-12-03 10:00:00',
+                'note' => 'Laborprobe',
+            ])
+            ->assertNotified('Verlust gebucht');
+
+        $loss = StockDocument::where('type', StockDocumentType::Loss->value)->sole();
+
+        expect($loss->reason)->toBe(StockMovementReason::Sample)
+            ->and($loss->occurred_at->toDateTimeString())->toBe('2026-12-03 10:00:00')
+            ->and($loss->note)->toBe('Laborprobe')
+            ->and(sackOnHand($this->bag))->toBe('960.000')
+            ->and($this->bag->fresh()->trashed)->toBe(40);
+    });
+
+    it('reports a loss larger than the sack instead of failing', function () {
+        bagPage($this->bag)
+            ->callAction('recordLoss', [
+                'quantity' => 1500,
+                'reason' => StockMovementReason::Spillage->value,
+                'occurred_at' => '2026-12-03 10:00:00',
+            ])
+            ->assertNotified('Buchung nicht möglich');
+
+        expect(sackOnHand($this->bag))->toBe('1000.000');
+    });
+
+    it('corrects the stock', function () {
+        bagPage($this->bag)
+            ->callAction('adjustStock', [
+                'delta' => -25,
+                'reason' => StockMovementReason::InventoryCount->value,
+                'occurred_at' => '2026-12-03 10:00:00',
+            ])
+            ->assertNotified('Bestand korrigiert');
+
+        expect(sackOnHand($this->bag))->toBe('975.000');
+    });
+
+    it('blocks and releases the lot', function () {
+        bagPage($this->bag)
+            ->assertActionHidden('releaseLot')
+            ->callAction('blockLot', ['reason' => 'Fremdkörper gefunden'])
+            ->assertNotified('Charge gesperrt');
+
+        expect($this->bag->lot->fresh()->status)->toBe(LotStatus::Blocked)
+            ->and(sackOnHand($this->bag, LocationCode::Quarantine))->toBe('1000.000');
+
+        bagPage($this->bag)
+            ->assertActionHidden('blockLot')
+            ->callAction('releaseLot', ['note' => 'Nachkontrolle ok'])
+            ->assertNotified('Charge freigegeben');
+
+        expect($this->bag->lot->fresh()->status)->toBe(LotStatus::Unrestricted)
+            ->and(sackOnHand($this->bag))->toBe('1000.000');
+    });
+
+    it('offers release for a lot held in quality inspection', function () {
+        $held = stockedDelivery(approved: false, charge: 'K-2')->bags->first();
+
+        bagPage($held)->assertActionVisible('releaseLot')->assertActionVisible('blockLot');
+    });
+
+    it('locks the accounting fields of a posted sack', function () {
+        bagPage($this->bag)
+            ->assertFormFieldIsDisabled('herb_id')
+            ->assertFormFieldIsDisabled('charge')
+            ->assertFormFieldIsDisabled('size')
+            ->assertFormFieldIsDisabled('trashed')
+            ->assertFormFieldIsEnabled('specification')
+            ->assertFormFieldIsEnabled('bestbefore');
+    });
+
+    it('keeps a sack from before the ledger editable', function () {
+        bagPage(bagOf($this->kamille, 500))
+            ->assertFormFieldIsEnabled('charge')
+            ->assertFormFieldIsEnabled('trashed');
+    });
+
+    it('hides the stock actions on a closed sack', function () {
+        $this->bag->discard();
+
+        bagPage($this->bag)
+            ->assertActionHidden('closeEmpty')
+            ->assertActionHidden('recordLoss')
+            ->assertActionHidden('adjustStock')
+            ->assertActionHidden('restore');
+    });
+});

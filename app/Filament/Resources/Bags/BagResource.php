@@ -2,17 +2,20 @@
 
 namespace App\Filament\Resources\Bags;
 
+use App\Domain\Stock\Actions\CloseEmptyContainer;
+use App\Domain\Stock\Enums\ActorSource;
+use App\Domain\Stock\Enums\StockMovementReason;
 use App\Filament\Resources\Bags\Pages\EditBag;
 use App\Filament\Resources\Bags\Pages\ListBags;
 use App\Livewire\BagAmountBar;
 use App\Models\Bag;
+use App\Models\User;
 use Exception;
 use Filament\Actions\Action;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\RestoreAction;
-use Filament\Actions\RestoreBulkAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
@@ -37,7 +40,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Number;
 
 use function now;
@@ -174,8 +176,10 @@ class BagResource extends Resource
                     ->requiresConfirmation()
                     ->using(fn (Bag $record): bool => static::discardBag($record))
                     ->successNotificationTitle('Sack entsorgt'),
+                // Restoring a closed, ledger-backed sack would need a reversal.
                 RestoreAction::make()
                     ->button()
+                    ->hidden(fn (Bag $record): bool => ! $record->trashed() || static::isPosted($record))
                     ->label('Wiederherstellen')
                     ->successNotificationTitle('Sack wiederhergestellt'),
             ])
@@ -188,24 +192,36 @@ class BagResource extends Resource
                     ->requiresConfirmation()
                     ->using(fn (Collection $records) => $records->each(fn (Bag $record): bool => static::discardBag($record)))
                     ->successNotificationTitle('Säcke entsorgt'),
-                RestoreBulkAction::make()
-                    ->label('Alle wiederherstellen')
-                    ->successNotificationTitle('Säcke wiederhergestellt'),
             ]);
     }
 
     /**
-     * "Entsorgen" books the bag's remainder as waste before soft-deleting it,
-     * so stock and the Mengenfluss stay in step. A raw delete() would hide the
-     * bag while leaving trashed = 0. Already-discarded bags are left untouched.
+     * "Entsorgen" closes the sack through CloseEmptyContainer: the ledger
+     * books whatever is left as lost and the legacy trashed/deleted_at columns
+     * are written alongside. Already-discarded bags are left untouched.
      */
     public static function discardBag(Bag $bag): bool
     {
-        if ($bag->trashed()) {
-            return true;
-        }
+        $actor = auth()->user();
 
-        return DB::transaction(fn (): bool => $bag->discard());
+        app(CloseEmptyContainer::class)->execute(
+            $bag,
+            StockMovementReason::Discard,
+            actor: $actor instanceof User ? $actor : null,
+            actorSource: ActorSource::Ui,
+        );
+
+        return true;
+    }
+
+    /**
+     * Whether the sack is already booked in the stock ledger. Its herb, charge,
+     * size and waste are then accounting facts that only ledger documents may
+     * change.
+     */
+    public static function isPosted(?Bag $bag): bool
+    {
+        return (bool) $bag?->ledgerEntries()->exists();
     }
 
     public static function form(Schema $schema): Schema
@@ -218,6 +234,7 @@ class BagResource extends Resource
                     ->hidden(fn (?Bag $record) => $record === null),
                 Select::make('herb_id')
                     ->label('Rohstoff')
+                    ->disabled(static fn (?Bag $record): bool => static::isPosted($record))
                     ->required()
                     ->relationship('herb', 'fullname')
                     ->searchable(),
@@ -229,9 +246,11 @@ class BagResource extends Resource
                     ->label('Spezifikation')
                     ->maxLength(255),
                 TextInput::make('charge')
+                    ->disabled(static fn (?Bag $record): bool => static::isPosted($record))
                     ->required()
                     ->maxLength(255),
                 TextInput::make('size')
+                    ->disabled(static fn (?Bag $record): bool => static::isPosted($record))
                     ->required()
                     ->label('Gebindegröße')
                     ->suffix('g')
@@ -239,6 +258,10 @@ class BagResource extends Resource
                 Flex::make([
                     TextInput::make('trashed')
                         ->label('Ausschuss')
+                        ->disabled(static fn (?Bag $record): bool => static::isPosted($record))
+                        ->helperText(fn (?Bag $record): ?string => static::isPosted($record)
+                            ? 'Verluste werden über „Verlust buchen“ erfasst.'
+                            : null)
                         ->required()
                         ->live()
                         ->numeric()
@@ -255,7 +278,7 @@ class BagResource extends Resource
                             ->label('Nichts')
                             ->color('gray')
                             ->action(fn (Set $set, Bag $record) => $set('trashed', 0)),
-                    ])->grow(false),
+                    ])->grow(false)->hidden(static fn (?Bag $record): bool => static::isPosted($record)),
                 ])->verticallyAlignEnd(),
                 DatePicker::make('bestbefore')
                     ->label('MHD')
