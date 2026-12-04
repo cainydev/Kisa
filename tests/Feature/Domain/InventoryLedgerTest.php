@@ -27,15 +27,15 @@ beforeEach(function () {
     CarbonImmutable::setTestNow('2026-12-04 09:00:00');
 
     $this->ledger = app(InventoryLedger::class);
-    $this->kamille = herbNamed('Kamille');
-    $this->sackA = bagOf($this->kamille, 1000, ['charge' => 'K-1']);
-    $this->sackB = bagOf($this->kamille, 1000, ['charge' => 'K-1']);
+    $this->materialA = materialNamed('Material A');
+    $this->containerA = containerOf($this->materialA, 1000, ['charge' => 'K-1']);
+    $this->containerB = containerOf($this->materialA, 1000, ['charge' => 'K-1']);
 });
 
 /**
  * @param  array<string, mixed>  $overrides
  */
-function sackLine(Bag $bag, int|float|string $quantity, LocationCode $from, LocationCode $to, array $overrides = []): StockTransferLine
+function containerLine(Bag $bag, int|float|string $quantity, LocationCode $from, LocationCode $to, array $overrides = []): StockTransferLine
 {
     return new StockTransferLine(...[
         'itemId' => $bag->herb->item_id,
@@ -61,9 +61,9 @@ function postStock(StockDocumentType $type, array $lines, ?StockMovementReason $
     ));
 }
 
-function receiveSack(Bag $bag, int|float|string $quantity, LocationCode $into = LocationCode::Warehouse): StockDocument
+function receiveContainer(Bag $bag, int|float|string $quantity, LocationCode $into = LocationCode::Warehouse): StockDocument
 {
-    return postStock(StockDocumentType::Receipt, [sackLine($bag, $quantity, LocationCode::Supplier, $into)]);
+    return postStock(StockDocumentType::Receipt, [containerLine($bag, $quantity, LocationCode::Supplier, $into)]);
 }
 
 function documentSum(StockDocument $document): int
@@ -73,7 +73,7 @@ function documentSum(StockDocument $document): int
 
 describe('posting', function () {
     it('books a receipt as a balanced double entry', function () {
-        $receipt = receiveSack($this->sackA, 1000);
+        $receipt = receiveContainer($this->containerA, 1000);
 
         expect($receipt->document_number)->toBe('DOC-2026-000001')
             ->and($receipt->type)->toBe(StockDocumentType::Receipt)
@@ -81,91 +81,91 @@ describe('posting', function () {
             ->and($receipt->entries)->toHaveCount(2)
             ->and($receipt->entries->pluck('quantity')->all())->toBe(['-1000.000', '1000.000'])
             ->and(documentSum($receipt))->toBe(0)
-            ->and(sackOnHand($this->sackA))->toBe('1000.000')
+            ->and(containerOnHand($this->containerA))->toBe('1000.000')
             ->and(StockBalance::count())->toBe(1);
     });
 
     it('numbers documents per year of occurrence', function () {
-        receiveSack($this->sackA, 10);
+        receiveContainer($this->containerA, 10);
         $older = $this->ledger->post(new StockDocumentDraft(
             type: StockDocumentType::Receipt,
             occurredAt: CarbonImmutable::parse('2024-05-01'),
-            lines: [sackLine($this->sackB, 10, LocationCode::Supplier, LocationCode::Warehouse)],
+            lines: [containerLine($this->containerB, 10, LocationCode::Supplier, LocationCode::Warehouse)],
         ));
 
         expect($older->document_number)->toBe('DOC-2024-000001');
     });
 
     it('moves stock through issue, loss, transfer and adjustment', function () {
-        receiveSack($this->sackA, 1000);
+        receiveContainer($this->containerA, 1000);
 
-        $issue = postStock(StockDocumentType::ProductionIssue, [sackLine($this->sackA, 300, LocationCode::Warehouse, LocationCode::Production)]);
-        $loss = postStock(StockDocumentType::Loss, [sackLine($this->sackA, 50, LocationCode::Warehouse, LocationCode::Scrap)], StockMovementReason::Spillage);
-        $transfer = postStock(StockDocumentType::Transfer, [sackLine($this->sackA, 100, LocationCode::Warehouse, LocationCode::Quarantine)]);
-        $adjustment = postStock(StockDocumentType::Adjustment, [sackLine($this->sackA, 5, LocationCode::Adjustment, LocationCode::Warehouse)], StockMovementReason::InventoryCount);
+        $issue = postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, 300, LocationCode::Warehouse, LocationCode::Production)]);
+        $loss = postStock(StockDocumentType::Loss, [containerLine($this->containerA, 50, LocationCode::Warehouse, LocationCode::Scrap)], StockMovementReason::Spillage);
+        $transfer = postStock(StockDocumentType::Transfer, [containerLine($this->containerA, 100, LocationCode::Warehouse, LocationCode::Quarantine)]);
+        $adjustment = postStock(StockDocumentType::Adjustment, [containerLine($this->containerA, 5, LocationCode::Adjustment, LocationCode::Warehouse)], StockMovementReason::InventoryCount);
 
         expect(collect([$issue, $loss, $transfer, $adjustment])->map(fn (StockDocument $document): int => documentSum($document))->all())
             ->toBe([0, 0, 0, 0])
-            ->and(sackOnHand($this->sackA))->toBe('555.000')
-            ->and(sackOnHand($this->sackA, LocationCode::Quarantine))->toBe('100.000')
+            ->and(containerOnHand($this->containerA))->toBe('555.000')
+            ->and(containerOnHand($this->containerA, LocationCode::Quarantine))->toBe('100.000')
             ->and($loss->reason)->toBe(StockMovementReason::Spillage)
             ->and(StockBalance::count())->toBe(2);
     });
 
     it('adds fractions exactly', function () {
-        receiveSack($this->sackA, '0.100');
-        receiveSack($this->sackA, '0.200');
+        receiveContainer($this->containerA, '0.100');
+        receiveContainer($this->containerA, '0.200');
 
-        expect(sackOnHand($this->sackA))->toBe('0.300');
+        expect(containerOnHand($this->containerA))->toBe('0.300');
     });
 
     it('never drifts on fractional grams', function () {
-        receiveSack($this->sackA, 1000);
+        receiveContainer($this->containerA, 1000);
 
         foreach (range(1, 7) as $draw) {
-            postStock(StockDocumentType::ProductionIssue, [sackLine($this->sackA, '125.555', LocationCode::Warehouse, LocationCode::Production)]);
+            postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, '125.555', LocationCode::Warehouse, LocationCode::Production)]);
         }
 
-        expect(sackOnHand($this->sackA))->toBe('121.115')
+        expect(containerOnHand($this->containerA))->toBe('121.115')
             ->and($this->ledger->reconcile())->toBe([]);
     });
 
-    it('draws from two sacks in one production issue', function () {
-        receiveSack($this->sackA, 30);
-        receiveSack($this->sackB, 1000);
+    it('draws from two containers in one production issue', function () {
+        receiveContainer($this->containerA, 30);
+        receiveContainer($this->containerB, 1000);
 
         $issue = postStock(StockDocumentType::ProductionIssue, [
-            sackLine($this->sackA, 30, LocationCode::Warehouse, LocationCode::Production),
-            sackLine($this->sackB, 470, LocationCode::Warehouse, LocationCode::Production),
+            containerLine($this->containerA, 30, LocationCode::Warehouse, LocationCode::Production),
+            containerLine($this->containerB, 470, LocationCode::Warehouse, LocationCode::Production),
         ]);
 
         expect($issue->entries)->toHaveCount(4)
             ->and(documentSum($issue))->toBe(0)
-            ->and(sackOnHand($this->sackA))->toBe('0.000')
-            ->and(sackOnHand($this->sackB))->toBe('530.000');
+            ->and(containerOnHand($this->containerA))->toBe('0.000')
+            ->and(containerOnHand($this->containerB))->toBe('530.000');
     });
 
     it('records the actor, source, reference and note', function () {
         $document = $this->ledger->post(new StockDocumentDraft(
             type: StockDocumentType::Receipt,
             occurredAt: now(),
-            lines: [sackLine($this->sackA, 10, LocationCode::Supplier, LocationCode::Warehouse)],
+            lines: [containerLine($this->containerA, 10, LocationCode::Supplier, LocationCode::Warehouse)],
             actor: operatorUser(),
             actorSource: ActorSource::Mcp,
-            referenceType: $this->sackA->getMorphClass(),
-            referenceId: $this->sackA->id,
+            referenceType: $this->containerA->getMorphClass(),
+            referenceId: $this->containerA->id,
             note: 'Testeingang',
         ));
 
         expect($document->actor->is(operatorUser()))->toBeTrue()
             ->and($document->actor_source)->toBe(ActorSource::Mcp)
-            ->and($document->reference->is($this->sackA))->toBeTrue()
+            ->and($document->reference->is($this->containerA))->toBeTrue()
             ->and($document->note)->toBe('Testeingang')
-            ->and($this->sackA->ledgerEntries)->toHaveCount(2)
-            ->and($this->sackA->lot->stockBalances)->toHaveCount(1);
+            ->and($this->containerA->ledgerEntries)->toHaveCount(2)
+            ->and($this->containerA->lot->stockBalances)->toHaveCount(1);
     });
 
-    it('keeps one balance row for an item without lot or sack', function () {
+    it('keeps one balance row for an item without lot or container', function () {
         $cartons = Item::create([
             'type' => ItemType::Packaging,
             'base_unit' => UnitOfMeasure::Piece,
@@ -190,28 +190,28 @@ describe('posting', function () {
 });
 
 describe('stock check', function () {
-    it('refuses to take a sack below zero without writing anything', function () {
-        receiveSack($this->sackA, 100);
-        receiveSack($this->sackB, 1000);
+    it('refuses to take a container below zero without writing anything', function () {
+        receiveContainer($this->containerA, 100);
+        receiveContainer($this->containerB, 1000);
 
         expect(fn () => postStock(StockDocumentType::ProductionIssue, [
-            sackLine($this->sackB, 50, LocationCode::Warehouse, LocationCode::Production),
-            sackLine($this->sackA, '100.001', LocationCode::Warehouse, LocationCode::Production),
+            containerLine($this->containerB, 50, LocationCode::Warehouse, LocationCode::Production),
+            containerLine($this->containerA, '100.001', LocationCode::Warehouse, LocationCode::Production),
         ]))->toThrow(InsufficientStockException::class, 'available 100.000, requested 100.001');
 
         expect(StockDocument::count())->toBe(2)
-            ->and(sackOnHand($this->sackA))->toBe('100.000')
-            ->and(sackOnHand($this->sackB))->toBe('1000.000');
+            ->and(containerOnHand($this->containerA))->toBe('100.000')
+            ->and(containerOnHand($this->containerB))->toBe('1000.000');
     });
 
     it('carries the context of the shortfall', function () {
         try {
-            postStock(StockDocumentType::ProductionIssue, [sackLine($this->sackA, 5, LocationCode::Warehouse, LocationCode::Production)]);
+            postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, 5, LocationCode::Warehouse, LocationCode::Production)]);
         } catch (InsufficientStockException $e) {
-            expect($e->itemId)->toBe($this->kamille->item_id)
+            expect($e->itemId)->toBe($this->materialA->item_id)
                 ->and($e->locationCode)->toBe('warehouse')
-                ->and($e->lotId)->toBe($this->sackA->lot_id)
-                ->and($e->bagId)->toBe($this->sackA->id)
+                ->and($e->lotId)->toBe($this->containerA->lot_id)
+                ->and($e->bagId)->toBe($this->containerA->id)
                 ->and($e->available)->toBe('0.000')
                 ->and($e->requested)->toBe('5.000');
 
@@ -221,20 +221,20 @@ describe('stock check', function () {
         $this->fail('Expected an InsufficientStockException.');
     });
 
-    it('nets lines on the same sack before checking', function () {
-        receiveSack($this->sackA, 10);
+    it('nets lines on the same container before checking', function () {
+        receiveContainer($this->containerA, 10);
 
         postStock(StockDocumentType::Transfer, [
-            sackLine($this->sackA, 10, LocationCode::Warehouse, LocationCode::Quarantine),
-            sackLine($this->sackA, 10, LocationCode::Quarantine, LocationCode::Warehouse),
+            containerLine($this->containerA, 10, LocationCode::Warehouse, LocationCode::Quarantine),
+            containerLine($this->containerA, 10, LocationCode::Quarantine, LocationCode::Warehouse),
         ]);
 
-        expect(sackOnHand($this->sackA))->toBe('10.000')
-            ->and(sackOnHand($this->sackA, LocationCode::Quarantine))->toBe('0.000');
+        expect(containerOnHand($this->containerA))->toBe('10.000')
+            ->and(containerOnHand($this->containerA, LocationCode::Quarantine))->toBe('0.000');
     });
 
     it('lets virtual locations go negative', function () {
-        receiveSack($this->sackA, 10);
+        receiveContainer($this->containerA, 10);
 
         $supplier = StockLedgerEntry::where('location_id', locationId(LocationCode::Supplier))->sum('quantity');
 
@@ -243,7 +243,7 @@ describe('stock check', function () {
     });
 
     it('is enforced by the database itself', function () {
-        receiveSack($this->sackA, 10);
+        receiveContainer($this->containerA, 10);
 
         expect(fn () => DB::table('stock_balances')->update(['quantity_on_hand' => '-0.001']))
             ->toThrow(QueryException::class, 'stock_balances_quantity_non_negative');
@@ -253,7 +253,7 @@ describe('stock check', function () {
         expect(fn () => DB::table('stock_balances')->insert([
             'balance_key' => 'x',
             'location_id' => locationId(LocationCode::Warehouse),
-            'item_id' => $this->kamille->item_id,
+            'item_id' => $this->materialA->item_id,
             'quantity_on_hand' => '-1.000',
             'updated_at' => now(),
         ]))->toThrow(QueryException::class, 'stock_balances_quantity_non_negative');
@@ -262,7 +262,7 @@ describe('stock check', function () {
 
 describe('validation', function () {
     it('rejects invalid drafts', function (Closure $draft, string $message) {
-        receiveSack($this->sackA, 100);
+        receiveContainer($this->containerA, 100);
 
         expect(fn () => $this->ledger->post($draft()))->toThrow(DomainException::class, $message);
 
@@ -273,60 +273,60 @@ describe('validation', function () {
             'at least one line',
         ],
         'loss without reason' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Loss, now(), [sackLine(test()->sackA, 1, LocationCode::Warehouse, LocationCode::Scrap)]),
+            fn () => new StockDocumentDraft(StockDocumentType::Loss, now(), [containerLine(test()->containerA, 1, LocationCode::Warehouse, LocationCode::Scrap)]),
             'loss document needs a reason',
         ],
         'adjustment without reason' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Adjustment, now(), [sackLine(test()->sackA, 1, LocationCode::Adjustment, LocationCode::Warehouse)]),
+            fn () => new StockDocumentDraft(StockDocumentType::Adjustment, now(), [containerLine(test()->containerA, 1, LocationCode::Adjustment, LocationCode::Warehouse)]),
             'adjustment document needs a reason',
         ],
         'zero quantity' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 0, LocationCode::Supplier, LocationCode::Warehouse)]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 0, LocationCode::Supplier, LocationCode::Warehouse)]),
             'must be positive',
         ],
         'negative quantity' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, -5, LocationCode::Supplier, LocationCode::Warehouse)]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, -5, LocationCode::Supplier, LocationCode::Warehouse)]),
             'must be positive',
         ],
         'below a thousandth' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, '0.0004', LocationCode::Supplier, LocationCode::Warehouse)]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, '0.0004', LocationCode::Supplier, LocationCode::Warehouse)]),
             'must be positive',
         ],
         'same location' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Transfer, now(), [sackLine(test()->sackA, 1, LocationCode::Warehouse, LocationCode::Warehouse)]),
+            fn () => new StockDocumentDraft(StockDocumentType::Transfer, now(), [containerLine(test()->containerA, 1, LocationCode::Warehouse, LocationCode::Warehouse)]),
             'to itself',
         ],
         'unknown location' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['toLocationId' => 999])]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['toLocationId' => 999])]),
             'unknown stock location',
         ],
         'unknown item' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['itemId' => 999999])]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['itemId' => 999999])]),
             'does not exist',
         ],
         'externally stocked variant' => [
             fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [new StockTransferLine(
-                teaVariant('Kamillentee', [test()->kamille->id => 100])->item_id, 1, locationId(LocationCode::Supplier), locationId(LocationCode::Warehouse),
+                productVariant('Product A', [test()->materialA->id => 100])->item_id, 1, locationId(LocationCode::Supplier), locationId(LocationCode::Warehouse),
             )]),
             'stocked externally',
         ],
         'missing lot' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['lotId' => null, 'bagId' => null])]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['lotId' => null, 'bagId' => null])]),
             'needs a lot',
         ],
-        'missing sack' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['bagId' => null])]),
-            'needs a sack',
+        'missing container' => [
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['bagId' => null])]),
+            'needs a container',
         ],
         'lot of another herb' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 1, LocationCode::Supplier, LocationCode::Warehouse, [
-                'lotId' => bagOf(herbNamed('Minze'), 100, ['charge' => 'M-1'])->lot_id,
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, [
+                'lotId' => containerOf(materialNamed('Material B'), 100, ['charge' => 'M-1'])->lot_id,
             ])]),
             'is not a lot of item',
         ],
-        'sack of another lot' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [sackLine(test()->sackA, 1, LocationCode::Supplier, LocationCode::Warehouse, [
-                'bagId' => bagOf(test()->kamille, 100, ['charge' => 'K-2'])->id,
+        'container of another lot' => [
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, [
+                'bagId' => containerOf(test()->materialA, 100, ['charge' => 'K-2'])->id,
             ])]),
             'does not belong to lot',
         ],
@@ -335,30 +335,30 @@ describe('validation', function () {
 
 describe('quality gate', function () {
     it('refuses to consume a lot that is not released', function (LotStatus $status) {
-        receiveSack($this->sackA, 100);
-        $this->sackA->lot->update(['status' => $status]);
+        receiveContainer($this->containerA, 100);
+        $this->containerA->lot->update(['status' => $status]);
 
-        expect(fn () => postStock(StockDocumentType::ProductionIssue, [sackLine($this->sackA, 10, LocationCode::Warehouse, LocationCode::Production)]))
+        expect(fn () => postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, 10, LocationCode::Warehouse, LocationCode::Production)]))
             ->toThrow(DomainException::class, "is {$status->value} and cannot be consumed")
-            ->and(fn () => postStock(StockDocumentType::Transfer, [sackLine($this->sackA, 10, LocationCode::Warehouse, LocationCode::Production)]))
+            ->and(fn () => postStock(StockDocumentType::Transfer, [containerLine($this->containerA, 10, LocationCode::Warehouse, LocationCode::Production)]))
             ->toThrow(DomainException::class, 'cannot be consumed');
     })->with([LotStatus::QualityInspection, LotStatus::Blocked]);
 
     it('still lets a held lot be released or scrapped', function (LotStatus $status) {
-        $this->sackA->lot->update(['status' => $status]);
-        receiveSack($this->sackA, 100, into: LocationCode::Quarantine);
+        $this->containerA->lot->update(['status' => $status]);
+        receiveContainer($this->containerA, 100, into: LocationCode::Quarantine);
 
-        postStock(StockDocumentType::Transfer, [sackLine($this->sackA, 60, LocationCode::Quarantine, LocationCode::Warehouse)]);
-        postStock(StockDocumentType::Loss, [sackLine($this->sackA, 40, LocationCode::Quarantine, LocationCode::Scrap)], StockMovementReason::Expired);
+        postStock(StockDocumentType::Transfer, [containerLine($this->containerA, 60, LocationCode::Quarantine, LocationCode::Warehouse)]);
+        postStock(StockDocumentType::Loss, [containerLine($this->containerA, 40, LocationCode::Quarantine, LocationCode::Scrap)], StockMovementReason::Expired);
 
-        expect(sackOnHand($this->sackA))->toBe('60.000')
-            ->and(sackOnHand($this->sackA, LocationCode::Quarantine))->toBe('0.000');
+        expect(containerOnHand($this->containerA))->toBe('60.000')
+            ->and(containerOnHand($this->containerA, LocationCode::Quarantine))->toBe('0.000');
     })->with([LotStatus::QualityInspection, LotStatus::Blocked]);
 });
 
 describe('reversal', function () {
     it('reverses a receipt', function () {
-        $receipt = receiveSack($this->sackA, 250);
+        $receipt = receiveContainer($this->containerA, 250);
 
         $reversal = $this->ledger->reverse($receipt, operatorUser(), note: 'Falsch gebucht');
 
@@ -370,47 +370,47 @@ describe('reversal', function () {
             ->and($reversal->entries->first()->location_id)->toBe(locationId(LocationCode::Warehouse))
             ->and($receipt->fresh()->reversalDocument->is($reversal))->toBeTrue()
             ->and($reversal->reversedDocument->is($receipt))->toBeTrue()
-            ->and(sackOnHand($this->sackA))->toBe('0.000');
+            ->and(containerOnHand($this->containerA))->toBe('0.000');
     });
 
-    it('reverses a production issue over two sacks', function () {
-        receiveSack($this->sackA, 100);
-        receiveSack($this->sackB, 100);
+    it('reverses a production issue over two containers', function () {
+        receiveContainer($this->containerA, 100);
+        receiveContainer($this->containerB, 100);
         $issue = postStock(StockDocumentType::ProductionIssue, [
-            sackLine($this->sackA, '30.5', LocationCode::Warehouse, LocationCode::Production),
-            sackLine($this->sackB, 70, LocationCode::Warehouse, LocationCode::Production),
+            containerLine($this->containerA, '30.5', LocationCode::Warehouse, LocationCode::Production),
+            containerLine($this->containerB, 70, LocationCode::Warehouse, LocationCode::Production),
         ]);
 
         $this->ledger->reverse($issue);
 
-        expect(sackOnHand($this->sackA))->toBe('100.000')
-            ->and(sackOnHand($this->sackB))->toBe('100.000')
+        expect(containerOnHand($this->containerA))->toBe('100.000')
+            ->and(containerOnHand($this->containerB))->toBe('100.000')
             ->and($this->ledger->reconcile())->toBe([]);
     });
 
     it('cannot reverse a document twice', function () {
-        $receipt = receiveSack($this->sackA, 10);
+        $receipt = receiveContainer($this->containerA, 10);
         $this->ledger->reverse($receipt);
 
         expect(fn () => $this->ledger->reverse($receipt))->toThrow(DomainException::class, 'already been reversed');
     });
 
     it('cannot reverse a reversal', function () {
-        $reversal = $this->ledger->reverse(receiveSack($this->sackA, 10));
+        $reversal = $this->ledger->reverse(receiveContainer($this->containerA, 10));
 
         expect(fn () => $this->ledger->reverse($reversal))->toThrow(DomainException::class, 'is a reversal');
     });
 
     it('refuses to reverse a document with an odd number of entries', function () {
-        $receipt = receiveSack($this->sackA, 10);
+        $receipt = receiveContainer($this->containerA, 10);
         DB::table('stock_ledger_entries')->where('stock_document_id', $receipt->id)->where('quantity', '<', 0)->delete();
 
         expect(fn () => $this->ledger->reverse($receipt))->toThrow(DomainException::class, 'has unpaired entries');
     });
 
     it('cannot reverse a receipt whose stock was consumed', function () {
-        $receipt = receiveSack($this->sackA, 100);
-        postStock(StockDocumentType::ProductionIssue, [sackLine($this->sackA, 40, LocationCode::Warehouse, LocationCode::Production)]);
+        $receipt = receiveContainer($this->containerA, 100);
+        postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, 40, LocationCode::Warehouse, LocationCode::Production)]);
 
         expect(fn () => $this->ledger->reverse($receipt))->toThrow(InsufficientStockException::class);
         expect($receipt->fresh()->reversalDocument)->toBeNull();
@@ -419,7 +419,7 @@ describe('reversal', function () {
 
 describe('immutability', function () {
     beforeEach(function () {
-        $this->receipt = receiveSack($this->sackA, 10);
+        $this->receipt = receiveContainer($this->containerA, 10);
     });
 
     it('refuses to change or delete a document', function () {
@@ -457,14 +457,14 @@ describe('locations', function () {
 
 describe('reconcile', function () {
     it('finds nothing on a consistent ledger', function () {
-        receiveSack($this->sackA, 100);
-        postStock(StockDocumentType::ProductionIssue, [sackLine($this->sackA, '33.333', LocationCode::Warehouse, LocationCode::Production)]);
+        receiveContainer($this->containerA, 100);
+        postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, '33.333', LocationCode::Warehouse, LocationCode::Production)]);
 
         expect($this->ledger->reconcile())->toBe([]);
     });
 
     it('detects a tampered balance', function () {
-        receiveSack($this->sackA, 100);
+        receiveContainer($this->containerA, 100);
         DB::table('stock_balances')->update(['quantity_on_hand' => '90.000']);
 
         expect($this->ledger->reconcile())->toBe([
@@ -473,7 +473,7 @@ describe('reconcile', function () {
     });
 
     it('detects a missing balance and an unbalanced document', function () {
-        $receipt = receiveSack($this->sackA, 100);
+        $receipt = receiveContainer($this->containerA, 100);
         $key = StockBalance::first()->balance_key;
         DB::table('stock_balances')->delete();
         DB::table('stock_ledger_entries')->where('quantity', '<', 0)->update(['quantity' => '-99.000']);

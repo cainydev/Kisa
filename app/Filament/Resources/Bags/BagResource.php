@@ -48,9 +48,9 @@ class BagResource extends Resource
 {
     protected static ?string $model = Bag::class;
 
-    protected static ?string $modelLabel = 'Sack';
+    protected static ?string $modelLabel = 'Gebinde';
 
-    protected static ?string $pluralModelLabel = 'Säcke';
+    protected static ?string $pluralModelLabel = 'Gebinde';
 
     protected static ?string $recordTitleAttribute = 'herb.name';
 
@@ -139,10 +139,10 @@ class BagResource extends Resource
                     ->label('Enthält Rohstoff')
                     ->searchable(),
                 TrashedFilter::make()
-                    ->label('Entsorgte Säcke')
-                    ->placeholder('Ohne entsorgte Säcke')
-                    ->trueLabel('Mit entsorgten Säcken')
-                    ->falseLabel('Nur entsorgte Säcke'),
+                    ->label('Entsorgte Gebinde')
+                    ->placeholder('Ohne entsorgte Gebinde')
+                    ->trueLabel('Mit entsorgten Gebinden')
+                    ->falseLabel('Nur entsorgte Gebinde'),
                 TernaryFilter::make('bio')
                     ->label('Bio spezifiziert')
                     ->placeholder('Bio/Nicht-Bio')
@@ -171,27 +171,27 @@ class BagResource extends Resource
                     ->button()
                     ->label('Entsorgen')
                     ->color('danger')
-                    ->modalHeading('Sack entsorgen?')
-                    ->modalDescription('Der Sack kann danach nicht mehr in der Abfüllung verwenden werden.')
+                    ->modalHeading('Gebinde entsorgen?')
+                    ->modalDescription('Das Gebinde kann danach nicht mehr in der Abfüllung verwendet werden.')
                     ->requiresConfirmation()
                     ->using(fn (Bag $record): bool => static::discardBag($record))
-                    ->successNotificationTitle('Sack entsorgt'),
+                    ->successNotificationTitle('Gebinde entsorgt'),
                 // Restoring a closed, ledger-backed sack would need a reversal.
                 RestoreAction::make()
                     ->button()
                     ->hidden(fn (Bag $record): bool => ! $record->trashed() || static::isPosted($record))
                     ->label('Wiederherstellen')
-                    ->successNotificationTitle('Sack wiederhergestellt'),
+                    ->successNotificationTitle('Gebinde wiederhergestellt'),
             ])
             ->toolbarActions([
                 DeleteBulkAction::make()
                     ->label('Alle Entsorgen')
                     ->color('danger')
-                    ->modalHeading('Säcke entsorgen?')
-                    ->modalDescription('Die Säcke können danach nicht mehr in der Abfüllung verwenden werden.')
+                    ->modalHeading('Gebinde entsorgen?')
+                    ->modalDescription('Die Gebinde können danach nicht mehr in der Abfüllung verwendet werden.')
                     ->requiresConfirmation()
                     ->using(fn (Collection $records) => $records->each(fn (Bag $record): bool => static::discardBag($record)))
-                    ->successNotificationTitle('Säcke entsorgt'),
+                    ->successNotificationTitle('Gebinde entsorgt'),
             ]);
     }
 

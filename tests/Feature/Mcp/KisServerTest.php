@@ -28,8 +28,8 @@ use App\Services\Traceability\CertificateSnapshotter;
 
 beforeEach(function () {
     User::create([
-        'name' => 'Marcus Wagner',
-        'email' => 'marcus@example.test',
+        'name' => 'Operator',
+        'email' => 'operator@example.test',
         'password' => bcrypt('secret'),
     ]);
 });
@@ -51,19 +51,19 @@ function activeBag(Herb $herb, array $attributes = []): Bag
 
 describe('herbs', function () {
     it('lists herbs with their stock', function () {
-        $supplier = Supplier::factory()->create(['shortname' => 'Galke']);
-        Herb::factory()->create(['name' => 'Kamille', 'supplier_id' => $supplier->id]);
+        $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
+        Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
 
         KisServer::tool(ListHerbsTool::class, [])
             ->assertOk()
-            ->assertSee('Kamille')
-            ->assertSee('Galke');
+            ->assertSee('Material A')
+            ->assertSee('Alpha Supply');
     });
 
     it('resolves a herb by name', function () {
-        Herb::factory()->create(['name' => 'Pfefferminze', 'fullname' => 'Pfefferminzblätter']);
+        Herb::factory()->create(['name' => 'Material H', 'fullname' => 'Pfefferminzblätter']);
 
-        KisServer::tool(GetHerbTool::class, ['herb' => 'Pfefferminze'])
+        KisServer::tool(GetHerbTool::class, ['herb' => 'Material H'])
             ->assertOk()
             ->assertSee('Pfefferminzblätter');
     });
@@ -77,33 +77,33 @@ describe('herbs', function () {
         $supplier = Supplier::factory()->create(['shortname' => 'Dragonspice']);
 
         KisServer::tool(CreateHerbTool::class, [
-            'name' => 'Salbei',
-            'fullname' => 'Salbeiblätter',
+            'name' => 'Material C',
+            'fullname' => 'Material C Leaves',
             'supplier' => 'Dragonspice',
-        ])->assertOk()->assertSee('Salbei');
+        ])->assertOk()->assertSee('Material C');
 
-        $this->assertDatabaseHas('herbs', ['name' => 'Salbei', 'supplier_id' => $supplier->id]);
+        $this->assertDatabaseHas('herbs', ['name' => 'Material C', 'supplier_id' => $supplier->id]);
     });
 
     it('rejects a duplicate herb', function () {
-        Herb::factory()->create(['name' => 'Thymian']);
+        Herb::factory()->create(['name' => 'Material D']);
 
-        KisServer::tool(CreateHerbTool::class, ['name' => 'Thymian'])
+        KisServer::tool(CreateHerbTool::class, ['name' => 'Material D'])
             ->assertHasErrors();
     });
 
     it('errors on an unknown supplier without writing the herb', function () {
-        KisServer::tool(CreateHerbTool::class, ['name' => 'Rosmarin', 'supplier' => 'DoesNotExist'])
+        KisServer::tool(CreateHerbTool::class, ['name' => 'Material I', 'supplier' => 'DoesNotExist'])
             ->assertHasErrors();
 
-        $this->assertDatabaseMissing('herbs', ['name' => 'Rosmarin']);
+        $this->assertDatabaseMissing('herbs', ['name' => 'Material I']);
     });
 });
 
 describe('suppliers', function () {
     it('shows the current control body for each supplier', function () {
         $inspector = BioInspector::factory()->create(['label' => 'DE-ÖKO-001']);
-        $supplier = Supplier::factory()->create(['shortname' => 'Galke']);
+        $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
         Certificate::factory()->for($supplier)->create([
             'bio_inspector_id' => $inspector->id,
             'valid_from' => now()->subMonth(),
@@ -113,13 +113,13 @@ describe('suppliers', function () {
 
         KisServer::tool(ListSuppliersTool::class, [])
             ->assertOk()
-            ->assertSee('Galke')
+            ->assertSee('Alpha Supply')
             ->assertSee('DE-ÖKO-001');
     });
 
     it('persists a new supplier', function () {
         KisServer::tool(CreateSupplierTool::class, [
-            'company' => 'Test Kräuter GmbH',
+            'company' => 'Test Supply GmbH',
             'shortname' => 'Testkr',
         ])->assertOk();
 
@@ -229,10 +229,10 @@ describe('document uploads', function () {
 describe('certificates', function () {
     it('links the control body by öko-code', function () {
         BioInspector::factory()->create(['label' => 'DE-ÖKO-006', 'company' => 'ABCERT AG']);
-        $supplier = Supplier::factory()->create(['shortname' => 'Edelkraut']);
+        $supplier = Supplier::factory()->create(['shortname' => 'Gamma Supply']);
 
         KisServer::tool(CreateCertificateTool::class, [
-            'supplier' => 'Edelkraut',
+            'supplier' => 'Gamma Supply',
             'oeko_code' => 'DE-ÖKO-006',
             'certificate_number' => 'ABC-123',
             'valid_from' => '2025-01-01',
@@ -248,10 +248,10 @@ describe('certificates', function () {
     });
 
     it('errors on an unknown öko-code', function () {
-        Supplier::factory()->create(['shortname' => 'Edelkraut']);
+        Supplier::factory()->create(['shortname' => 'Gamma Supply']);
 
         KisServer::tool(CreateCertificateTool::class, [
-            'supplier' => 'Edelkraut',
+            'supplier' => 'Gamma Supply',
             'oeko_code' => 'XX-ÖKO-999',
             'certificate_number' => 'ABC-123',
             'valid_from' => '2025-01-01',
@@ -261,10 +261,10 @@ describe('certificates', function () {
 
     it('rejects an invalid activity', function () {
         BioInspector::factory()->create(['label' => 'DE-ÖKO-006']);
-        Supplier::factory()->create(['shortname' => 'Edelkraut']);
+        Supplier::factory()->create(['shortname' => 'Gamma Supply']);
 
         KisServer::tool(CreateCertificateTool::class, [
-            'supplier' => 'Edelkraut',
+            'supplier' => 'Gamma Supply',
             'oeko_code' => 'DE-ÖKO-006',
             'certificate_number' => 'ABC-123',
             'valid_from' => '2025-01-01',
@@ -277,7 +277,7 @@ describe('certificates', function () {
 describe('deliveries', function () {
     it('creates bags and freezes the covering certificate', function () {
         $inspector = BioInspector::factory()->create(['label' => 'DE-ÖKO-001', 'company' => 'Kiwa']);
-        $supplier = Supplier::factory()->create(['shortname' => 'Galke']);
+        $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
         Certificate::factory()->for($supplier)->create([
             'bio_inspector_id' => $inspector->id,
             'certificate_number' => 'CERT-2025',
@@ -285,13 +285,13 @@ describe('deliveries', function () {
             'valid_until' => '2027-01-01',
             'issued_at' => '2025-01-01',
         ]);
-        Herb::factory()->create(['name' => 'Kamille', 'supplier_id' => $supplier->id]);
+        Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
 
         KisServer::tool(CreateDeliveryTool::class, [
-            'supplier' => 'Galke',
+            'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-05-01',
             'bags' => [
-                ['herb' => 'Kamille', 'charge' => 'CH-100', 'size_grams' => 5000, 'bio' => true],
+                ['herb' => 'Material A', 'charge' => 'CH-100', 'size_grams' => 5000, 'bio' => true],
             ],
         ])->assertOk()->assertSee('CERT-2025')->assertSee('CH-100');
 
@@ -304,14 +304,14 @@ describe('deliveries', function () {
     });
 
     it('warns when no certificate covers the delivery date', function () {
-        $supplier = Supplier::factory()->create(['shortname' => 'Galke']);
-        Herb::factory()->create(['name' => 'Kamille', 'supplier_id' => $supplier->id]);
+        $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
+        Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
 
         KisServer::tool(CreateDeliveryTool::class, [
-            'supplier' => 'Galke',
+            'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-05-01',
             'bags' => [
-                ['herb' => 'Kamille', 'charge' => 'CH-200', 'size_grams' => 3000],
+                ['herb' => 'Material A', 'charge' => 'CH-200', 'size_grams' => 3000],
             ],
         ])->assertOk()->assertSee('Kein gültiges Zertifikat');
 
@@ -323,13 +323,13 @@ describe('deliveries', function () {
     });
 
     it('fails before writing anything when a herb is unknown', function () {
-        Supplier::factory()->create(['shortname' => 'Galke']);
+        Supplier::factory()->create(['shortname' => 'Alpha Supply']);
 
         KisServer::tool(CreateDeliveryTool::class, [
-            'supplier' => 'Galke',
+            'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-05-01',
             'bags' => [
-                ['herb' => 'Unbekanntkraut', 'charge' => 'CH-300', 'size_grams' => 1000],
+                ['herb' => 'Unknown Material', 'charge' => 'CH-300', 'size_grams' => 1000],
             ],
         ])->assertHasErrors();
 
@@ -339,7 +339,7 @@ describe('deliveries', function () {
 
     it('shows the bags and the frozen certificate', function () {
         $inspector = BioInspector::factory()->create(['label' => 'DE-ÖKO-001']);
-        $supplier = Supplier::factory()->create(['shortname' => 'Galke']);
+        $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
         Certificate::factory()->for($supplier)->create([
             'bio_inspector_id' => $inspector->id,
             'certificate_number' => 'CERT-XYZ',
@@ -347,7 +347,7 @@ describe('deliveries', function () {
             'valid_until' => '2027-01-01',
             'issued_at' => '2025-01-01',
         ]);
-        $herb = Herb::factory()->create(['name' => 'Kamille', 'supplier_id' => $supplier->id]);
+        $herb = Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
         $delivery = Delivery::create([
             'supplier_id' => $supplier->id,
             'user_id' => User::first()->id,
@@ -369,18 +369,18 @@ describe('deliveries', function () {
 
 describe('products', function () {
     it('creates a product with a recipe', function () {
-        $type = ProductType::create(['name' => 'Einzelkraut', 'compound' => false]);
-        Herb::factory()->create(['name' => 'Kamille']);
+        $type = ProductType::create(['name' => 'Single', 'compound' => false]);
+        Herb::factory()->create(['name' => 'Material A']);
 
         KisServer::tool(CreateProductTool::class, [
-            'name' => 'Kamillentee',
-            'type' => 'Einzelkraut',
+            'name' => 'Product A',
+            'type' => 'Single',
             'recipe' => [
-                ['herb' => 'Kamille', 'percentage' => 100],
+                ['herb' => 'Material A', 'percentage' => 100],
             ],
-        ])->assertOk()->assertSee('Kamillentee');
+        ])->assertOk()->assertSee('Product A');
 
-        $product = Product::where('name', 'Kamillentee')->first();
+        $product = Product::where('name', 'Product A')->first();
 
         expect($product)->not->toBeNull()
             ->and($product->product_type_id)->toBe($type->id)
@@ -388,42 +388,42 @@ describe('products', function () {
     });
 
     it('rejects a recipe that does not sum to 100 without creating the product', function () {
-        ProductType::create(['name' => 'Mischung', 'compound' => true]);
-        Herb::factory()->create(['name' => 'Kamille']);
-        Herb::factory()->create(['name' => 'Minze']);
+        ProductType::create(['name' => 'Blend', 'compound' => true]);
+        Herb::factory()->create(['name' => 'Material A']);
+        Herb::factory()->create(['name' => 'Material B']);
 
         KisServer::tool(CreateProductTool::class, [
-            'name' => 'Halbe Mischung',
-            'type' => 'Mischung',
+            'name' => 'Half Blend',
+            'type' => 'Blend',
             'recipe' => [
-                ['herb' => 'Kamille', 'percentage' => 30],
-                ['herb' => 'Minze', 'percentage' => 40],
+                ['herb' => 'Material A', 'percentage' => 30],
+                ['herb' => 'Material B', 'percentage' => 40],
             ],
         ])->assertHasErrors(['Product not created: Recipe shares must sum to 100 %, got 70.000 %.']);
 
-        expect(Product::where('name', 'Halbe Mischung')->exists())->toBeFalse();
+        expect(Product::where('name', 'Half Blend')->exists())->toBeFalse();
     });
 });
 
 describe('bags', function () {
     it('lists active bags only by default', function () {
-        $herb = Herb::factory()->create(['name' => 'Salbei']);
+        $herb = Herb::factory()->create(['name' => 'Material C']);
         activeBag($herb, ['charge' => 'AKTIV1']);
         activeBag($herb, ['charge' => 'WEG1'])->discard();
 
-        KisServer::tool(FindBagsByHerbTool::class, ['herb' => 'Salbei'])
+        KisServer::tool(FindBagsByHerbTool::class, ['herb' => 'Material C'])
             ->assertOk()
             ->assertSee('AKTIV1')
             ->assertDontSee('WEG1');
     });
 
     it('includes discarded bags when asked', function () {
-        $herb = Herb::factory()->create(['name' => 'Thymian']);
+        $herb = Herb::factory()->create(['name' => 'Material D']);
         activeBag($herb, ['charge' => 'AKTIV2']);
         activeBag($herb, ['charge' => 'WEG2'])->discard();
 
         KisServer::tool(FindBagsByHerbTool::class, [
-            'herb' => 'Thymian',
+            'herb' => 'Material D',
             'include_discarded' => true,
         ])
             ->assertOk()
@@ -438,7 +438,7 @@ describe('bags', function () {
     });
 
     it('discards multiple bags by id', function () {
-        $herb = Herb::factory()->create(['name' => 'Lavendel']);
+        $herb = Herb::factory()->create(['name' => 'Material F']);
         $a = activeBag($herb);
         $b = activeBag($herb);
 
@@ -451,7 +451,7 @@ describe('bags', function () {
     });
 
     it('skips bags that are unknown or already discarded', function () {
-        $herb = Herb::factory()->create(['name' => 'Ringelblume']);
+        $herb = Herb::factory()->create(['name' => 'Material G']);
         $active = activeBag($herb);
         $already = activeBag($herb);
         $already->discard();

@@ -3,7 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Domain\Stock\Actions\ReceiveDelivery;
-use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Stock\DTOs\ReceivedContainerInput;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Mcp\Concerns\ResolvesEntities;
 use App\Models\User;
@@ -65,10 +65,10 @@ class CreateDeliveryTool extends Tool
                 deliveredDate: Carbon::parse($validated['delivered_date']),
                 bioInspection: ['approved' => false],
                 bags: collect($validated['bags'])
-                    ->map(fn (array $bag, int $i): ReceivedBagInput => new ReceivedBagInput(
-                        herbId: $resolved[$i]->id,
+                    ->map(fn (array $bag, int $i): ReceivedContainerInput => new ReceivedContainerInput(
+                        itemId: $resolved[$i]->item_id,
                         charge: $bag['charge'],
-                        sizeGrams: $bag['size_grams'],
+                        quantity: $bag['size_grams'],
                         bio: $bag['bio'] ?? true,
                         specification: $bag['specification'] ?? '',
                         bestBefore: isset($bag['best_before']) ? Carbon::parse($bag['best_before']) : null,

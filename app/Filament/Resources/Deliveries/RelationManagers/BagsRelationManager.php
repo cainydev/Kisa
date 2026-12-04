@@ -3,10 +3,11 @@
 namespace App\Filament\Resources\Deliveries\RelationManagers;
 
 use App\Domain\Stock\Actions\AddContainersToDelivery;
-use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Stock\DTOs\ReceivedContainerInput;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Filament\Resources\Bags\BagResource;
 use App\Models\Bag;
+use App\Models\Herb;
 use App\Models\User;
 use DomainException;
 use Filament\Actions\BulkActionGroup;
@@ -90,10 +91,10 @@ class BagsRelationManager extends RelationManager
         try {
             return app(AddContainersToDelivery::class)->execute(
                 $this->getOwnerRecord(),
-                [new ReceivedBagInput(
-                    herbId: (int) $data['herb_id'],
+                [new ReceivedContainerInput(
+                    itemId: (int) Herb::whereKey($data['herb_id'])->value('item_id'),
                     charge: (string) $data['charge'],
-                    sizeGrams: $data['size'],
+                    quantity: $data['size'],
                     bio: (bool) ($data['bio'] ?? true),
                     specification: (string) ($data['specification'] ?? ''),
                     bestBefore: filled($data['bestbefore'] ?? null) ? Carbon::parse($data['bestbefore']) : null,

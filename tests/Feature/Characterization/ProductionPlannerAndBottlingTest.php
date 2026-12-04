@@ -15,8 +15,8 @@ use Livewire\Livewire;
 beforeEach(function () {
     Carbon::setTestNow('2026-11-12 10:00:00');
 
-    $this->kamille = herbNamed('Kamille');
-    $this->minze = herbNamed('Minze');
+    $this->materialA = materialNamed('Material A');
+    $this->materialB = materialNamed('Material B');
 });
 
 /**
@@ -73,13 +73,13 @@ function productionPlan(int $roundUpTo = 0): ProductionPlan
 describe('production planner', function () {
     beforeEach(function () {
         // 0.5 units/day → 15/month → 30 projected over two months.
-        $this->small = sellingDaily(teaVariant('Abendtee', [$this->kamille->id => 60, $this->minze->id => 40], size: 100, stock: -3), 0.5);
-        $this->large = sellingDaily(teaVariant('Kamillentee', [$this->kamille->id => 100], size: 500, stock: -3), 0.5);
+        $this->small = sellingDaily(productVariant('Blend A', [$this->materialA->id => 60, $this->materialB->id => 40], size: 100, stock: -3), 0.5);
+        $this->large = sellingDaily(productVariant('Product A', [$this->materialA->id => 100], size: 500, stock: -3), 0.5);
     });
 
     it('plans the shortfall of negative stock and ignores variants in stock', function () {
-        $empty = teaVariant('Minztee', [$this->minze->id => 100], size: 500, stock: 0);
-        $stocked = teaVariant('Salbeitee', [$this->minze->id => 100], size: 500, stock: 8);
+        $empty = productVariant('Product B', [$this->materialB->id => 100], size: 500, stock: 0);
+        $stocked = productVariant('Product C', [$this->materialB->id => 100], size: 500, stock: 8);
         openOrder('1001', [$this->large->id => 3, $empty->id => 1, $stocked->id => 2]);
 
         $plan = app(ProductionPlanner::class)->plan(productionPlan());
@@ -87,7 +87,7 @@ describe('production planner', function () {
         expect($plan->keys()->all())->toBe([$this->large->id])
             ->and($plan->get($this->large->id))->toMatchArray([
                 'variant_id' => $this->large->id,
-                'variant_label' => 'Kamillentee 500g',
+                'variant_label' => 'Product A 500g',
                 'stock' => -3,
                 'min_needed_quantity' => 3,
                 'order_references' => ['1001'],
@@ -124,7 +124,7 @@ describe('production planner', function () {
         openOrder('1001', [$this->small->id => 3]);
 
         expect(app(ProductionPlanner::class)->plan(productionPlan())->get($this->small->id)['per_variant_herbs']->all())
-            ->toEqual([$this->kamille->id => 1800.0, $this->minze->id => 1200.0]);
+            ->toEqual([$this->materialA->id => 1800.0, $this->materialB->id => 1200.0]);
     });
 
     it('only looks at paid, unshipped orders inside the window', function () {
@@ -167,7 +167,7 @@ describe('production planner', function () {
 
 describe('bottle finished state', function () {
     beforeEach(function () {
-        $variant = teaVariant('Kamillentee', [$this->kamille->id => 100]);
+        $variant = productVariant('Product A', [$this->materialA->id => 100]);
         $this->bottle = bottleFrom($variant, 1, '2026-11-01', [])->bottle;
         BottlePosition::create(['bottle_id' => $this->bottle->id, 'variant_id' => $variant->id, 'count' => 2]);
     });
@@ -191,59 +191,59 @@ describe('bottle finished state', function () {
 
 describe('recipe bag selection', function () {
     beforeEach(function () {
-        // Kamille has the larger share, so the component focuses it on mount.
-        $variant = teaVariant('Abendtee', [$this->kamille->id => 60, $this->minze->id => 40]);
+        // Material A has the larger share, so the component focuses it on mount.
+        $variant = productVariant('Blend A', [$this->materialA->id => 60, $this->materialB->id => 40]);
         $first = bottleFrom($variant, 2, '2026-11-01', []);
         $second = BottlePosition::create(['bottle_id' => $first->bottle_id, 'variant_id' => $variant->id, 'count' => 3]);
 
         $this->positions = BottlePosition::whereKey([$first->id, $second->id])->get();
-        $this->minzeBag = bagOf($this->minze, 1000);
-        $this->otherMinzeBag = bagOf($this->minze, 1000);
+        $this->materialBBag = containerOf($this->materialB, 1000);
+        $this->otherMaterialBBag = containerOf($this->materialB, 1000);
     });
 
     it('focuses the herb with the largest share on mount', function () {
         Livewire::test(Recipe::class, ['positions' => $this->positions])
-            ->assertSet('herb', $this->kamille->id)
-            ->assertSet('bags', [$this->kamille->id => null, $this->minze->id => null]);
+            ->assertSet('herb', $this->materialA->id)
+            ->assertSet('bags', [$this->materialA->id => null, $this->materialB->id => null]);
     });
 
     it('links the selected bag for the passed herb, not the focused one', function () {
         Livewire::test(Recipe::class, ['positions' => $this->positions])
-            ->call('select', $this->minze->id, $this->minzeBag->id)
-            ->assertSet('herb', $this->kamille->id)
-            ->assertSet("bags.{$this->minze->id}", $this->minzeBag->id);
+            ->call('select', $this->materialB->id, $this->materialBBag->id)
+            ->assertSet('herb', $this->materialA->id)
+            ->assertSet("bags.{$this->materialB->id}", $this->materialBBag->id);
 
-        expect(Ingredient::where('herb_id', $this->kamille->id)->count())->toBe(0)
-            ->and(Ingredient::where('herb_id', $this->minze->id)->orderBy('bottle_position_id')->get()->map->only('bag_id', 'amount')->all())
+        expect(Ingredient::where('herb_id', $this->materialA->id)->count())->toBe(0)
+            ->and(Ingredient::where('herb_id', $this->materialB->id)->orderBy('bottle_position_id')->get()->map->only('bag_id', 'amount')->all())
             ->toBe([
-                ['bag_id' => $this->minzeBag->id, 'amount' => 80.0],
-                ['bag_id' => $this->minzeBag->id, 'amount' => 120.0],
+                ['bag_id' => $this->materialBBag->id, 'amount' => 80.0],
+                ['bag_id' => $this->materialBBag->id, 'amount' => 120.0],
             ]);
     });
 
     it('replaces the bag when another one is selected', function () {
         Livewire::test(Recipe::class, ['positions' => $this->positions])
-            ->call('select', $this->minze->id, $this->minzeBag->id)
-            ->call('select', $this->minze->id, $this->otherMinzeBag->id);
+            ->call('select', $this->materialB->id, $this->materialBBag->id)
+            ->call('select', $this->materialB->id, $this->otherMaterialBBag->id);
 
-        expect(Ingredient::where('herb_id', $this->minze->id)->pluck('bag_id')->unique()->all())
-            ->toBe([$this->otherMinzeBag->id]);
+        expect(Ingredient::where('herb_id', $this->materialB->id)->pluck('bag_id')->unique()->all())
+            ->toBe([$this->otherMaterialBBag->id]);
     });
 
     it('removes the ingredients when the selection is cleared', function () {
         Livewire::test(Recipe::class, ['positions' => $this->positions])
-            ->call('select', $this->minze->id, $this->minzeBag->id)
-            ->call('select', $this->minze->id, null);
+            ->call('select', $this->materialB->id, $this->materialBBag->id)
+            ->call('select', $this->materialB->id, null);
 
         expect(Ingredient::count())->toBe(0);
     });
 
     it('leaves the ingredients alone when the same bag is selected again', function () {
         $component = Livewire::test(Recipe::class, ['positions' => $this->positions])
-            ->call('select', $this->minze->id, $this->minzeBag->id);
+            ->call('select', $this->materialB->id, $this->materialBBag->id);
         $ids = Ingredient::pluck('id')->all();
 
-        $component->call('select', $this->minze->id, $this->minzeBag->id);
+        $component->call('select', $this->materialB->id, $this->materialBBag->id);
 
         expect(Ingredient::pluck('id')->all())->toBe($ids);
     });

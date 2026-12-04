@@ -26,7 +26,7 @@ class UpdateDelivery
     /**
      * @param  array<string, mixed>  $attributes
      *
-     * @throws DomainException when the supplier changes after sacks were received
+     * @throws DomainException when the supplier changes after containers were received
      */
     public function execute(
         Delivery $delivery,

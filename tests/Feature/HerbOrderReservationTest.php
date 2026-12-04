@@ -49,7 +49,7 @@ function herbWithStock(string $name, float $stock, float $dailyUsage = 10): Herb
  */
 function variantOf(string $name, array $recipe, int $size, int $stock): Variant
 {
-    $type = ProductType::firstOrCreate(['name' => 'Tee'], ['compound' => true]);
+    $type = ProductType::firstOrCreate(['name' => 'Blend'], ['compound' => true]);
     $product = Product::create(['name' => $name, 'product_type_id' => $type->id]);
 
     foreach ($recipe as $herbId => $percentage) {
@@ -64,31 +64,31 @@ function variantOf(string $name, array $recipe, int $size, int $stock): Variant
 
 describe('open order reservations', function () {
     it('reserves the herbs of sold but not yet bottled units', function () {
-        $kamille = herbWithStock('Kamille', 5000);
-        $minze = herbWithStock('Minze', 5000);
-        variantOf('Abendtee', [$kamille->id => 60, $minze->id => 40], size: 100, stock: -10);
+        $materialA = herbWithStock('Material A', 5000);
+        $materialB = herbWithStock('Material B', 5000);
+        variantOf('Blend A', [$materialA->id => 60, $materialB->id => 40], size: 100, stock: -10);
 
         $reservations = app(OpenOrderReservations::class)->perHerb();
 
-        expect($reservations->get($kamille->id)->grams)->toBe(600.0)
-            ->and($reservations->get($minze->id)->grams)->toBe(400.0)
-            ->and($reservations->get($kamille->id)->lines)->toBe([
-                ['variant' => 'Abendtee 100g', 'missing' => 10, 'grams' => 600.0],
+        expect($reservations->get($materialA->id)->grams)->toBe(600.0)
+            ->and($reservations->get($materialB->id)->grams)->toBe(400.0)
+            ->and($reservations->get($materialA->id)->lines)->toBe([
+                ['variant' => 'Blend A 100g', 'missing' => 10, 'grams' => 600.0],
             ]);
     });
 
     it('adds up reservations across products', function () {
-        $kamille = herbWithStock('Kamille', 5000);
-        variantOf('Kamillentee', [$kamille->id => 100], size: 50, stock: -4);
-        variantOf('Abendtee', [$kamille->id => 50], size: 100, stock: -2);
+        $materialA = herbWithStock('Material A', 5000);
+        variantOf('Product A', [$materialA->id => 100], size: 50, stock: -4);
+        variantOf('Blend A', [$materialA->id => 50], size: 100, stock: -2);
 
-        expect(app(OpenOrderReservations::class)->perHerb()->get($kamille->id)->grams)->toBe(300.0);
+        expect(app(OpenOrderReservations::class)->perHerb()->get($materialA->id)->grams)->toBe(300.0);
     });
 
     it('ignores products that are still in stock', function () {
-        $kamille = herbWithStock('Kamille', 5000);
-        variantOf('Kamillentee', [$kamille->id => 100], size: 50, stock: 0);
-        variantOf('Abendtee', [$kamille->id => 100], size: 50, stock: 12);
+        $materialA = herbWithStock('Material A', 5000);
+        variantOf('Product A', [$materialA->id => 100], size: 50, stock: 0);
+        variantOf('Blend A', [$materialA->id => 100], size: 50, stock: 12);
 
         expect(app(OpenOrderReservations::class)->perHerb())->toBeEmpty();
     });
@@ -96,19 +96,19 @@ describe('open order reservations', function () {
 
 describe('depletion with reservations', function () {
     it('keeps the stored date when nothing is reserved', function () {
-        $stats = HerbStats::for(herbWithStock('Kamille', 1000));
+        $stats = HerbStats::for(herbWithStock('Material A', 1000));
 
         expect($stats->depletionDateWith(0))->toEqual($stats->estimatedDepletionDate());
     });
 
     it('pulls the date forward by the reserved grams', function () {
-        $stats = HerbStats::for(herbWithStock('Kamille', 1000, dailyUsage: 10));
+        $stats = HerbStats::for(herbWithStock('Material A', 1000, dailyUsage: 10));
 
         expect($stats->depletionDateWith(400)->toDateString())->toBe('2027-01-11');
     });
 
     it('is today when the reservation exceeds the stock', function () {
-        $stats = HerbStats::for(herbWithStock('Kamille', 1000));
+        $stats = HerbStats::for(herbWithStock('Material A', 1000));
 
         expect($stats->depletionDateWith(1200)->isToday())->toBeTrue()
             ->and($stats->availableStock(1200))->toBe(-200.0);
@@ -123,8 +123,8 @@ describe('depletion with reservations', function () {
 
 describe('reorder table', function () {
     it('shows the reservation and flags herbs that cannot cover their orders', function () {
-        $kamille = herbWithStock('Kamille', 1000);
-        variantOf('Kamillentee', [$kamille->id => 100], size: 100, stock: -12);
+        $materialA = herbWithStock('Material A', 1000);
+        variantOf('Product A', [$materialA->id => 100], size: 100, stock: -12);
 
         Livewire::test(Reorder::class)
             ->assertSee('1,200.0 g')
@@ -152,7 +152,7 @@ describe('reorder table', function () {
     });
 
     it('leaves herbs without open orders unchanged', function () {
-        herbWithStock('Kamille', 1000);
+        herbWithStock('Material A', 1000);
 
         Livewire::test(Reorder::class)
             ->assertDontSee('Reicht nicht')
@@ -162,12 +162,12 @@ describe('reorder table', function () {
 
 describe('herbs-to-reorder tool', function () {
     it('includes herbs that only run out because of open orders', function () {
-        $kamille = herbWithStock('Kamille', 5000, dailyUsage: 1);
-        variantOf('Kamillentee', [$kamille->id => 100], size: 1000, stock: -6);
+        $materialA = herbWithStock('Material A', 5000, dailyUsage: 1);
+        variantOf('Product A', [$materialA->id => 100], size: 1000, stock: -6);
 
         KisServer::tool(HerbsToReorderTool::class, ['within_days' => 30])
             ->assertOk()
-            ->assertSee('Kamille')
+            ->assertSee('Material A')
             ->assertSee('für offene, noch nicht abgefüllte Bestellungen reserviert');
     });
 });

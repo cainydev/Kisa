@@ -3,7 +3,7 @@
 namespace App\Domain\Stock\DTOs;
 
 /**
- * Move a positive quantity of one item (and lot/sack) between two locations.
+ * Move a positive quantity of one item (and lot/container) between two locations.
  */
 readonly class StockTransferLine
 {

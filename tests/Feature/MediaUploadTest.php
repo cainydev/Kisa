@@ -12,8 +12,8 @@ beforeEach(function () {
     Storage::fake('public');
 
     User::create([
-        'name' => 'Marcus Wagner',
-        'email' => 'marcus@example.test',
+        'name' => 'Operator',
+        'email' => 'operator@example.test',
         'password' => bcrypt('secret'),
     ]);
     Supplier::factory()->create();

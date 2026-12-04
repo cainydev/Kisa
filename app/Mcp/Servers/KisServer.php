@@ -37,14 +37,15 @@ use Laravel\Mcp\Server\Attributes\Version;
 #[Name('KISA')]
 #[Version('0.1.0')]
 #[Instructions(<<<'TXT'
-KISA is the internal Kräuterinformationssystem of Kräuter & Wege, an EU-organic
-herbal-tea filling operation. Use these tools to read and manage raw materials
-(herbs), suppliers and their organic certificates, deliveries of herb charges,
-products and their recipes, product variants, and to answer stock/traceability
-questions.
+KISA is an EU-organic batch production, inventory and traceability system. Use
+these tools to read and manage raw materials, suppliers and their organic
+certificates, deliveries of supplier lots in containers, products and their
+recipes, product variants, and to answer stock/traceability questions.
 
 Conventions:
-- You may refer to herbs, suppliers and products by name/shortname, not just id.
+- Tools and fields named "herb" refer to raw materials; "bag" refers to a
+  received container.
+- You may refer to materials, suppliers and products by name/shortname, not just id.
 - Control bodies are identified by their öko-code (e.g. "DE-ÖKO-001").
 - Amounts are in grams unless stated otherwise.
 - Organic certificates are frozen onto deliveries as an audit snapshot; creating

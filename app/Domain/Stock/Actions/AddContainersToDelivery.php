@@ -2,7 +2,9 @@
 
 namespace App\Domain\Stock\Actions;
 
-use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Catalog\Enums\ItemType;
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Stock\DTOs\ReceivedContainerInput;
 use App\Domain\Stock\DTOs\StockDocumentDraft;
 use App\Domain\Stock\DTOs\StockTransferLine;
 use App\Domain\Stock\Enums\ActorSource;
@@ -15,15 +17,14 @@ use App\Domain\Stock\Services\InventoryLedger;
 use App\Domain\Stock\Support\Thousandths;
 use App\Models\Bag;
 use App\Models\Delivery;
-use App\Models\Herb;
 use App\Models\User;
 use DomainException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Receive sacks into a delivery: each sack joins its supplier lot and the
- * delivery posts one receipt. Goods land in the warehouse only when the
+ * Receive containers into a delivery: each container joins its supplier lot
+ * and the delivery posts one receipt. Goods land in the warehouse only when the
  * delivery is released and the lot is unrestricted; otherwise they wait in
  * quarantine.
  */
@@ -32,10 +33,11 @@ class AddContainersToDelivery
     public function __construct(private InventoryLedger $ledger) {}
 
     /**
-     * @param  list<ReceivedBagInput>  $bags
+     * @param  list<ReceivedContainerInput>  $bags
      * @return Collection<int, Bag>
      *
-     * @throws DomainException when a sack has no charge or no whole positive weight
+     * @throws DomainException when a container has no charge, no whole positive
+     *                         quantity, or is not a received raw material
      */
     public function execute(
         Delivery $delivery,
@@ -50,14 +52,14 @@ class AddContainersToDelivery
 
         foreach ($bags as $index => $input) {
             $number = $index + 1;
-            $grams = Thousandths::parse($input->sizeGrams);
+            $quantity = Thousandths::parse($input->quantity);
 
             if (trim($input->charge) === '') {
                 throw new DomainException("Gebinde {$number}: Die Charge fehlt.");
             }
 
-            if ($grams <= 0 || $grams % Thousandths::SCALE !== 0) {
-                throw new DomainException("Gebinde {$number}: Die Gebindegröße muss eine positive Zahl ganzer Gramm sein, nicht {$input->sizeGrams}.");
+            if ($quantity <= 0 || $quantity % Thousandths::SCALE !== 0) {
+                throw new DomainException("Gebinde {$number}: Die Gebindegröße muss eine positive ganze Zahl sein, nicht {$input->quantity}.");
             }
         }
 
@@ -71,9 +73,14 @@ class AddContainersToDelivery
             $lines = [];
 
             foreach ($bags as $input) {
-                $herb = Herb::findOrFail($input->herbId);
+                $item = Item::with('herb')->findOrFail($input->itemId);
+
+                if ($item->type !== ItemType::RawMaterial || $item->herb === null) {
+                    throw new DomainException("Item #{$item->id} ist kein Rohstoff und kann nicht als Gebinde eingehen.");
+                }
+
                 $lot = Lot::resolveFor(
-                    itemId: $herb->item_id,
+                    itemId: $item->id,
                     supplierId: $delivery->supplier_id,
                     supplierLotNumber: $input->charge,
                     isOrganic: $input->bio,
@@ -83,9 +90,9 @@ class AddContainersToDelivery
                 $bag = Bag::create([
                     'lot_id' => $lot->id,
                     'delivery_id' => $delivery->id,
-                    'herb_id' => $herb->id,
+                    'herb_id' => $item->herb->id,
                     'charge' => trim($input->charge),
-                    'size' => intdiv(Thousandths::parse($input->sizeGrams), Thousandths::SCALE),
+                    'size' => intdiv(Thousandths::parse($input->quantity), Thousandths::SCALE),
                     'bio' => $input->bio,
                     'specification' => $input->specification,
                     'bestbefore' => ($input->bestBefore ?? now()->addYears(2))->toDateString(),
@@ -96,8 +103,8 @@ class AddContainersToDelivery
                 $destination = $released && $lot->status === LotStatus::Unrestricted ? $warehouse : $quarantine;
 
                 $lines[] = new StockTransferLine(
-                    itemId: $herb->item_id,
-                    quantity: $input->sizeGrams,
+                    itemId: $item->id,
+                    quantity: $input->quantity,
                     fromLocationId: $supplier->id,
                     toLocationId: $destination->id,
                     lotId: $lot->id,

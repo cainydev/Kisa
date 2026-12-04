@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
 
 /**
- * The materialised on-hand quantity of one item/lot/sack at one internal
+ * The materialised on-hand quantity of one item/lot/container at one internal
  * location: always the sum of its ledger entries, never negative.
  */
 class StockBalance extends Model
@@ -34,7 +34,7 @@ class StockBalance extends Model
     }
 
     /**
-     * The unique key of a balance. Nullable lot/sack become 0 so the key is
+     * The unique key of a balance. Nullable lot/container become 0 so the key is
      * unique and sorts the same on MariaDB and SQLite, which both treat NULLs
      * in a composite unique index as distinct.
      */

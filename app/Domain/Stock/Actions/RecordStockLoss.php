@@ -19,8 +19,8 @@ use DomainException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Book part of a sack as lost (Verlust): spilled, sampled, dried out,
- * expired or thrown away. The sack itself stays open.
+ * Book part of a container as lost (Verlust): spilled, sampled, dried out,
+ * expired or thrown away. The container itself stays open.
  */
 class RecordStockLoss
 {
@@ -65,7 +65,7 @@ class RecordStockLoss
                 type: StockDocumentType::Loss,
                 occurredAt: $occurredAt ?? now(),
                 lines: [new StockTransferLine(
-                    itemId: $bag->herb->item_id,
+                    itemId: $bag->lot->item_id,
                     quantity: $quantity,
                     fromLocationId: StockLocation::byCode($from)->id,
                     toLocationId: StockLocation::byCode(LocationCode::Scrap)->id,

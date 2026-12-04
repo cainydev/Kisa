@@ -68,7 +68,7 @@ class BackfillHistoricalLedger
             $draws = $this->drawsPerBag();
 
             Bag::withTrashed()
-                ->with(['herb', 'delivery', 'lot'])
+                ->with(['delivery', 'lot'])
                 ->orderBy('id')
                 ->lazyById(200)
                 ->each(fn (Bag $bag) => $this->replay($bag, $draws->get($bag->id, collect())));
@@ -216,7 +216,7 @@ class BackfillHistoricalLedger
             type: $type,
             occurredAt: $occurredAt,
             lines: [new StockTransferLine(
-                itemId: $bag->herb->item_id,
+                itemId: $bag->lot->item_id,
                 quantity: Thousandths::format($thousandths),
                 fromLocationId: $this->location($from)->id,
                 toLocationId: $this->location($to)->id,

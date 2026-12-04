@@ -46,8 +46,6 @@ class Bottle extends Model
                 $name = str($pos->variant->product->name);
                 if ($name->startsWith('Nr.')) {
                     return $name->take(6);
-                } elseif ($name->startsWith('Ruths ')) {
-                    return $name->after('Ruths ')->limit(12, '.');
                 } elseif ($name->startsWith('Bio ')) {
                     return $name->after('Bio ')->limit(12, '.');
                 } else {

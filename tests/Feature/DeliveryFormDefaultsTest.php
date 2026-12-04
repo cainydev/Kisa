@@ -11,23 +11,24 @@ beforeEach(function () {
 });
 
 describe('delivery form defaults', function () {
-    it('falls back to the signed-in user and no supplier when the usual defaults are missing', function () {
+    it('defaults the recipient to the signed-in user and leaves the supplier open', function () {
+        Supplier::factory()->count(2)->create();
+
         Livewire::test(CreateDelivery::class)
             ->assertOk()
             ->assertSet('data.user_id', $this->operator->id)
             ->assertSet('data.supplier_id', null);
     });
 
-    it('preselects Marcus Wagner as recipient and Galke as supplier when they exist', function () {
-        $marcus = User::create([
-            'name' => 'Marcus Wagner',
-            'email' => 'marcus@example.test',
+    it('picks whoever is signed in as the recipient', function () {
+        $colleague = User::create([
+            'name' => 'Colleague',
+            'email' => 'colleague@example.test',
             'password' => bcrypt('secret'),
         ]);
-        $galke = Supplier::factory()->create(['shortname' => 'Galke']);
+        $this->actingAs($colleague);
 
         Livewire::test(CreateDelivery::class)
-            ->assertSet('data.user_id', $marcus->id)
-            ->assertSet('data.supplier_id', $galke->id);
+            ->assertSet('data.user_id', $colleague->id);
     });
 });

@@ -15,8 +15,8 @@ use Illuminate\Support\Carbon;
  */
 function makeVariant(int $herbCount, int $size = 100): Variant
 {
-    $type = ProductType::create(['name' => 'Tee', 'compound' => false]);
-    $product = Product::create(['name' => 'Testtee', 'product_type_id' => $type->id]);
+    $type = ProductType::create(['name' => 'Product', 'compound' => false]);
+    $product = Product::create(['name' => 'Test Product', 'product_type_id' => $type->id]);
 
     $herbs = Herb::factory()->count(max($herbCount, 1))->create();
     foreach ($herbs->take($herbCount) as $herb) {

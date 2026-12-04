@@ -18,7 +18,7 @@ use Carbon\CarbonInterface;
 use DomainException;
 
 /**
- * Correct a sack's stock (Bestandskorrektur): a positive delta books found
+ * Correct a container's stock (Bestandskorrektur): a positive delta books found
  * surplus, a negative one a shortage.
  */
 class PostInventoryAdjustment
@@ -55,7 +55,7 @@ class PostInventoryAdjustment
             type: StockDocumentType::Adjustment,
             occurredAt: $occurredAt ?? now(),
             lines: [new StockTransferLine(
-                itemId: $bag->herb->item_id,
+                itemId: $bag->lot->item_id,
                 quantity: Thousandths::format(abs($delta)),
                 fromLocationId: $delta > 0 ? $adjustment : $stock,
                 toLocationId: $delta > 0 ? $stock : $adjustment,

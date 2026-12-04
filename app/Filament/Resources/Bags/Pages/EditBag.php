@@ -68,30 +68,30 @@ class EditBag extends EditRecord
                 ->button()
                 ->label('Entsorgen')
                 ->color('danger')
-                ->modalHeading('Sack entsorgen?')
-                ->modalDescription('Der Sack kann danach nicht mehr in der Abfüllung verwenden werden.')
+                ->modalHeading('Gebinde entsorgen?')
+                ->modalDescription('Das Gebinde kann danach nicht mehr in der Abfüllung verwendet werden.')
                 ->requiresConfirmation()
                 ->using(fn (Bag $record): bool => BagResource::discardBag($record))
-                ->successNotificationTitle('Sack entsorgt'),
+                ->successNotificationTitle('Gebinde entsorgt'),
             RestoreAction::make()
                 ->button()
                 ->hidden(fn (Bag $record): bool => ! $record->trashed() || BagResource::isPosted($record))
                 ->label('Wiederherstellen')
-                ->successNotificationTitle('Sack wiederhergestellt'),
+                ->successNotificationTitle('Gebinde wiederhergestellt'),
         ];
     }
 
     protected function closeEmptyAction(): Action
     {
         return Action::make('closeEmpty')
-            ->label('Sack ist leer')
+            ->label('Gebinde ist leer')
             ->icon('heroicon-o-archive-box-x-mark')
             ->color('gray')
             ->visible(fn (): bool => ! $this->record->trashed())
             ->requiresConfirmation()
-            ->modalHeading('Sack als leer schließen?')
-            ->modalDescription(fn (): string => 'Laut Bestand sind noch '.$this->onHandGrams().' g im Sack. '
-                .'Sie werden als Abfüllschwund ausgebucht und der Sack wird geschlossen.')
+            ->modalHeading('Gebinde als leer schließen?')
+            ->modalDescription(fn (): string => 'Laut Bestand sind noch '.$this->onHandGrams().' g im Gebinde. '
+                .'Sie werden als Abfüllschwund ausgebucht und das Gebinde wird geschlossen.')
             ->action(fn () => $this->attempt(
                 fn () => app(CloseEmptyContainer::class)->execute(
                     $this->record,
@@ -99,7 +99,7 @@ class EditBag extends EditRecord
                     actor: $this->actor(),
                     actorSource: ActorSource::Ui,
                 ),
-                'Sack geschlossen',
+                'Gebinde geschlossen',
             ));
     }
 
@@ -190,7 +190,7 @@ class EditBag extends EditRecord
             ->icon('heroicon-o-lock-closed')
             ->color('danger')
             ->visible(fn (): bool => $this->record->lot->status !== LotStatus::Blocked)
-            ->modalDescription('Alle Säcke dieser Charge werden gesperrt und in die Quarantäne umgebucht.')
+            ->modalDescription('Alle Gebinde dieser Charge werden gesperrt und in die Quarantäne umgebucht.')
             ->schema([
                 Textarea::make('reason')
                     ->label('Grund der Sperrung')
@@ -241,7 +241,7 @@ class EditBag extends EditRecord
     }
 
     /**
-     * Grams the ledger still holds for this sack across warehouse and quarantine.
+     * Quantity the ledger still holds for this container across warehouse and quarantine.
      */
     protected function onHandGrams(): string
     {

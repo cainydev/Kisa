@@ -32,7 +32,7 @@ class Herb extends Model
     {
         static::creating(function (self $herb): void {
             if ($herb->item_id === null) {
-                $herb->item_id = Item::createForHerb()->id;
+                $herb->item_id = Item::createRawMaterial()->id;
             }
         });
     }

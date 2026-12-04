@@ -3,13 +3,13 @@
 namespace App\Domain\Catalog\Enums;
 
 /**
- * What kind of thing an Item is: a raw herb, a sellable variant, packaging
- * material, or an intermediate (e.g. a pre-mixed blend).
+ * What kind of thing an Item is: a raw material that goes into production, a
+ * finished good that is sold, packaging, or an intermediate (e.g. a premix).
  */
 enum ItemType: string
 {
-    case Herb = 'herb';
-    case Variant = 'variant';
+    case RawMaterial = 'raw_material';
+    case FinishedGood = 'finished_good';
     case Packaging = 'packaging';
     case Intermediate = 'intermediate';
 }

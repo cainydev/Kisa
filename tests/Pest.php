@@ -84,7 +84,7 @@ function operatorUser(): User
     ]);
 }
 
-function herbNamed(string $name): Herb
+function materialNamed(string $name): Herb
 {
     return Herb::factory()->create(['name' => $name, 'fullname' => $name]);
 }
@@ -94,7 +94,7 @@ function herbNamed(string $name): Herb
  *
  * @param  array<string, mixed>  $attributes
  */
-function bagOf(Herb $herb, int $size, array $attributes = []): Bag
+function containerOf(Herb $herb, int $size, array $attributes = []): Bag
 {
     $bag = Bag::factory()->make([
         'herb_id' => $herb->id,
@@ -123,11 +123,11 @@ function deliveryOn(string $date, ?Supplier $supplier = null): Delivery
  *
  * @param  array<int, float>  $recipe  herb id => percentage
  */
-function teaVariant(string $name, array $recipe, int $size = 100, int $stock = 0): Variant
+function productVariant(string $name, array $recipe, int $size = 100, int $stock = 0): Variant
 {
     $compound = count($recipe) > 1;
     $type = ProductType::firstOrCreate(
-        ['name' => $compound ? 'Mischung' : 'Einzelkraut'],
+        ['name' => $compound ? 'Blend' : 'Single'],
         ['compound' => $compound],
     );
     $product = Product::create(['name' => $name, 'product_type_id' => $type->id]);
@@ -138,7 +138,7 @@ function teaVariant(string $name, array $recipe, int $size = 100, int $stock = 0
 
     // createQuietly skips the creating hook that provisions the catalog Item.
     return Variant::createQuietly([
-        'item_id' => Item::createForVariant()->id,
+        'item_id' => Item::createFinishedGood()->id,
         'product_id' => $product->id,
         'sku' => 'CHAR-'.$product->id,
         'size' => $size,
@@ -196,9 +196,9 @@ function locationId(LocationCode $code): int
 }
 
 /**
- * The ledger balance of a sack at one location, as a DECIMAL(12,3) string.
+ * The ledger balance of a container at one location, as a DECIMAL(12,3) string.
  */
-function sackOnHand(Bag $bag, LocationCode $at = LocationCode::Warehouse): string
+function containerOnHand(Bag $bag, LocationCode $at = LocationCode::Warehouse): string
 {
     $balance = StockBalance::where('balance_key', StockBalance::makeKey(locationId($at), $bag->herb->item_id, $bag->lot_id, $bag->id))->first();
 

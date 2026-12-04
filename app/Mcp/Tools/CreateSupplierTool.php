@@ -22,8 +22,8 @@ class CreateSupplierTool extends Tool
             'phone' => 'nullable|string|max:255',
             'website' => 'nullable|string|max:255',
         ], [
-            'company.required' => 'Provide the full legal company name (e.g. "Alfred Galke GmbH").',
-            'shortname.required' => 'Provide a short internal name (e.g. "Galke").',
+            'company.required' => 'Provide the full legal company name (e.g. "Acme Ingredients GmbH").',
+            'shortname.required' => 'Provide a short internal name (e.g. "Acme").',
             'email.email' => 'The email address is not valid.',
         ]);
 

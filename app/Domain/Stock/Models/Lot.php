@@ -15,7 +15,7 @@ use LogicException;
 
 /**
  * A supplier's batch of one item, identified by (item, supplier, supplier lot
- * number). One lot may arrive in several deliveries and many sacks; each sack
+ * number). One lot may arrive in several deliveries and many containers; each container
  * keeps its own best-before date.
  */
 class Lot extends Model
@@ -91,7 +91,7 @@ class Lot extends Model
     }
 
     /**
-     * Every sack of this lot, discarded ones included: a physical container
+     * Every container of this lot, discarded ones included: a physical container
      * never drops out of a lot's traceability.
      */
     public function bags(): HasMany

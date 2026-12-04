@@ -106,8 +106,8 @@ class PublishRecipeVersion
     }
 
     /**
-     * Load the referenced items, keyed by id, and make sure each one is a herb
-     * ingredient that can be mirrored into the legacy pivot.
+     * Load the referenced items, keyed by id, and make sure each one is a raw
+     * material that can be mirrored into the legacy pivot.
      *
      * @param  list<RecipeLineInput>  $lines
      * @return Collection<int, Item>
@@ -128,8 +128,8 @@ class PublishRecipeVersion
                 throw new DomainException("Recipe item #{$id} does not exist.");
             }
 
-            if ($item->type !== ItemType::Herb || $item->herb === null) {
-                throw new DomainException("Item #{$id} is not a herb and cannot be a recipe ingredient.");
+            if ($item->type !== ItemType::RawMaterial || $item->herb === null) {
+                throw new DomainException("Item #{$id} is not a raw material and cannot be a recipe ingredient.");
             }
         }
 

@@ -6,7 +6,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * Gives every herb and variant a permanent catalog Item. The backfill runs in
+ * Gives every raw material (herbs) and finished good (variants) a permanent
+ * catalog Item. The backfill runs in
  * PHP through the query builder so it behaves identically on MariaDB and
  * SQLite.
  */
@@ -34,7 +35,7 @@ return new class extends Migration
         });
 
         $this->backfill('herbs', [
-            'type' => 'herb',
+            'type' => 'raw_material',
             'base_unit' => 'gram',
             'stock_source' => 'ledger',
             'is_lot_tracked' => true,
@@ -42,7 +43,7 @@ return new class extends Migration
         ]);
 
         $this->backfill('variants', [
-            'type' => 'variant',
+            'type' => 'finished_good',
             'base_unit' => 'piece',
             'stock_source' => 'external',
             'is_lot_tracked' => false,

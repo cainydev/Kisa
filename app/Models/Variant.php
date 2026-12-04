@@ -46,7 +46,7 @@ class Variant extends Model
     {
         static::creating(function (Variant $variant): void {
             if ($variant->item_id === null) {
-                $variant->item_id = Item::createForVariant()->id;
+                $variant->item_id = Item::createFinishedGood()->id;
             }
         });
 

@@ -11,43 +11,43 @@ use App\Services\Traceability\CertificateSnapshotter;
 use Livewire\Livewire;
 
 /**
- * A certified and an uncertified supplier feeding a blend and a single-herb tea:
+ * A certified and an uncertified supplier feeding a blend and a single-material product:
  *
- *   2026-01-10  Galke delivery 1 (certified, released): Kamille bag A, charge K-100, 1000 g
- *   2026-02-01  Ohnezert delivery (no certificate, not released): Minze bag M, charge M-200, 1000 g
- *   2026-02-10  Abendtee (50/50) 4 × 100 g from bags A + M     → filling charge 2602101
- *   2026-03-15  Galke delivery 2 (certified, released): Kamille bag B, charge K-100, 500 g
- *   2026-04-01  Kamillentee 2 × 100 g from bag B               → filling charge K-100
+ *   2026-01-10  Alpha Supply delivery 1 (certified, released): Material A bag A, charge K-100, 1000 g
+ *   2026-02-01  Uncertified Supply delivery (no certificate, not released): Material B bag M, charge M-200, 1000 g
+ *   2026-02-10  Blend A (50/50) 4 × 100 g from bags A + M     → filling charge 2602101
+ *   2026-03-15  Alpha Supply delivery 2 (certified, released): Material A bag B, charge K-100, 500 g
+ *   2026-04-01  Product A 2 × 100 g from bag B               → filling charge K-100
  */
 beforeEach(function () {
     $this->actingAs(operatorUser());
 
-    $this->galke = Supplier::factory()->create(['shortname' => 'Galke', 'company' => 'Galke GmbH']);
-    $this->ohnezert = Supplier::factory()->create(['shortname' => 'Ohnezert', 'company' => 'Ohnezert KG']);
+    $this->alpha = Supplier::factory()->create(['shortname' => 'Alpha Supply', 'company' => 'Alpha Supply GmbH']);
+    $this->uncertified = Supplier::factory()->create(['shortname' => 'Uncertified Supply', 'company' => 'Uncertified Supply KG']);
 
-    Certificate::factory()->for($this->galke)->create([
+    Certificate::factory()->for($this->alpha)->create([
         'bio_inspector_id' => BioInspector::factory()->create(['label' => 'DE-ÖKO-039'])->id,
-        'certificate_number' => 'GALKE-2026',
+        'certificate_number' => 'CERT-2026-A',
         'valid_from' => '2025-01-01',
         'valid_until' => '2027-12-31',
         'issued_at' => '2025-01-01',
     ]);
 
-    $this->kamille = herbNamed('Kamille');
-    $this->minze = herbNamed('Minze');
+    $this->materialA = materialNamed('Material A');
+    $this->materialB = materialNamed('Material B');
 
-    $this->january = certifiedDelivery('2026-01-10', $this->galke);
-    $this->february = deliveryOn('2026-02-01', $this->ohnezert);
-    $this->march = certifiedDelivery('2026-03-15', $this->galke);
+    $this->january = certifiedDelivery('2026-01-10', $this->alpha);
+    $this->february = deliveryOn('2026-02-01', $this->uncertified);
+    $this->march = certifiedDelivery('2026-03-15', $this->alpha);
 
-    $this->bagA = bagOf($this->kamille, 1000, ['charge' => 'K-100', 'delivery_id' => $this->january->id]);
-    $this->bagM = bagOf($this->minze, 1000, ['charge' => 'M-200', 'delivery_id' => $this->february->id]);
-    $this->bagB = bagOf($this->kamille, 500, ['charge' => 'K-100', 'delivery_id' => $this->march->id]);
+    $this->bagA = containerOf($this->materialA, 1000, ['charge' => 'K-100', 'delivery_id' => $this->january->id]);
+    $this->bagM = containerOf($this->materialB, 1000, ['charge' => 'M-200', 'delivery_id' => $this->february->id]);
+    $this->bagB = containerOf($this->materialA, 500, ['charge' => 'K-100', 'delivery_id' => $this->march->id]);
 
-    $this->blend = teaVariant('Abendtee', [$this->kamille->id => 50, $this->minze->id => 50]);
+    $this->blend = productVariant('Blend A', [$this->materialA->id => 50, $this->materialB->id => 50]);
     $this->blendFilling = bottleFrom($this->blend, 4, '2026-02-10', [$this->bagA, $this->bagM]);
 
-    $this->single = teaVariant('Kamillentee', [$this->kamille->id => 100]);
+    $this->single = productVariant('Product A', [$this->materialA->id => 100]);
     $this->singleFilling = bottleFrom($this->single, 2, '2026-04-01', [$this->bagB]);
 });
 
@@ -132,7 +132,7 @@ describe('charge anchor', function () {
                 "delivery:{$this->march->id}",
                 "filling:{$this->blendFilling->id}",
                 "filling:{$this->singleFilling->id}",
-                "supplier:{$this->galke->id}",
+                "supplier:{$this->alpha->id}",
             ]))
             ->and(warenwegNode($page, "bag:{$this->bagA->id}")['matched'])->toBeTrue();
     });
@@ -154,7 +154,7 @@ describe('charge anchor', function () {
             'bags' => 2,
             'fillings' => 2,
             'unitsOut' => 6,
-            'herbs' => ['Kamille'],
+            'herbs' => ['Material A'],
         ]);
     });
 
@@ -168,8 +168,8 @@ describe('charge anchor', function () {
                 "delivery:{$this->february->id}",
                 "delivery:{$this->january->id}",
                 "filling:{$this->blendFilling->id}",
-                "supplier:{$this->galke->id}",
-                "supplier:{$this->ohnezert->id}",
+                "supplier:{$this->alpha->id}",
+                "supplier:{$this->uncertified->id}",
             ]));
     });
 
@@ -193,7 +193,7 @@ describe('bag anchor', function () {
         expect(warenwegEdgeIds($page))->toBe(sortedIds([
             "bag:{$this->bagA->id}__filling:{$this->blendFilling->id}",
             "delivery:{$this->january->id}__bag:{$this->bagA->id}",
-            "supplier:{$this->galke->id}__delivery:{$this->january->id}",
+            "supplier:{$this->alpha->id}__delivery:{$this->january->id}",
         ]));
     });
 });
@@ -207,10 +207,10 @@ describe('filling anchor', function () {
             "bag:{$this->bagM->id}__filling:{$this->blendFilling->id}",
             "delivery:{$this->february->id}__bag:{$this->bagM->id}",
             "delivery:{$this->january->id}__bag:{$this->bagA->id}",
-            "supplier:{$this->galke->id}__delivery:{$this->january->id}",
-            "supplier:{$this->ohnezert->id}__delivery:{$this->february->id}",
+            "supplier:{$this->alpha->id}__delivery:{$this->january->id}",
+            "supplier:{$this->uncertified->id}__delivery:{$this->february->id}",
         ]))->and(warenwegNode($page, "filling:{$this->blendFilling->id}"))->toMatchArray([
-            'label' => 'Abendtee (100g)',
+            'label' => 'Blend A (100g)',
             'sublabel' => 'Charge 2602101',
             'count' => 4,
             'badge' => 'Mischung',
@@ -225,32 +225,32 @@ describe('delivery anchor', function () {
         expect(warenwegNodeIds($page))->toBe(sortedIds([
             "bag:{$this->bagA->id}",
             "delivery:{$this->january->id}",
-            "herb:{$this->kamille->id}",
-            "supplier:{$this->galke->id}",
+            "herb:{$this->materialA->id}",
+            "supplier:{$this->alpha->id}",
         ]))->and(warenwegEdgeIds($page))->toBe(sortedIds([
-            "delivery:{$this->january->id}__herb:{$this->kamille->id}",
-            "herb:{$this->kamille->id}__bag:{$this->bagA->id}",
-            "supplier:{$this->galke->id}__delivery:{$this->january->id}",
-        ]))->and(warenwegNode($page, "herb:{$this->kamille->id}")['sublabel'])->toBe('1 Gebinde');
+            "delivery:{$this->january->id}__herb:{$this->materialA->id}",
+            "herb:{$this->materialA->id}__bag:{$this->bagA->id}",
+            "supplier:{$this->alpha->id}__delivery:{$this->january->id}",
+        ]))->and(warenwegNode($page, "herb:{$this->materialA->id}")['sublabel'])->toBe('1 Gebinde');
     });
 });
 
 describe('herb anchor', function () {
     it('shows every bag of the herb and the products it went into', function () {
-        $page = traceWarenweg('herb', $this->kamille->id);
+        $page = traceWarenweg('herb', $this->materialA->id);
 
         expect(warenwegNodeIds($page))->toContain(
             "bag:{$this->bagA->id}",
             "bag:{$this->bagB->id}",
         )->and(warenwegEdgeIds($page))->toContain(
-            "herb:{$this->kamille->id}__product:{$this->blend->product_id}",
-            "herb:{$this->kamille->id}__product:{$this->single->product_id}",
-            "bag:{$this->bagA->id}__herb:{$this->kamille->id}",
+            "herb:{$this->materialA->id}__product:{$this->blend->product_id}",
+            "herb:{$this->materialA->id}__product:{$this->single->product_id}",
+            "bag:{$this->bagA->id}__herb:{$this->materialA->id}",
         );
     });
 
     it('narrows bags by delivery date and products by bottling date', function () {
-        $page = traceWarenweg('herb', $this->kamille->id, '2026-03-01', '2026-12-31');
+        $page = traceWarenweg('herb', $this->materialA->id, '2026-03-01', '2026-12-31');
 
         $ids = warenwegNodeIds($page);
 
@@ -266,15 +266,15 @@ describe('product anchor', function () {
         $product = "product:{$this->blend->product_id}";
 
         expect(warenwegEdgeIds($page))->toBe(sortedIds([
-            "bag:{$this->bagA->id}__herb:{$this->kamille->id}",
-            "bag:{$this->bagM->id}__herb:{$this->minze->id}",
+            "bag:{$this->bagA->id}__herb:{$this->materialA->id}",
+            "bag:{$this->bagM->id}__herb:{$this->materialB->id}",
             "delivery:{$this->february->id}__bag:{$this->bagM->id}",
             "delivery:{$this->january->id}__bag:{$this->bagA->id}",
-            "herb:{$this->kamille->id}__{$product}",
-            "herb:{$this->minze->id}__{$product}",
-            "supplier:{$this->galke->id}__delivery:{$this->january->id}",
-            "supplier:{$this->ohnezert->id}__delivery:{$this->february->id}",
-        ]))->and($page->getAggregates()['herbs'])->toBe(['Kamille', 'Minze']);
+            "herb:{$this->materialA->id}__{$product}",
+            "herb:{$this->materialB->id}__{$product}",
+            "supplier:{$this->alpha->id}__delivery:{$this->january->id}",
+            "supplier:{$this->uncertified->id}__delivery:{$this->february->id}",
+        ]))->and($page->getAggregates()['herbs'])->toBe(['Material A', 'Material B']);
     });
 });
 
@@ -284,7 +284,7 @@ describe('variant anchor', function () {
 
         expect(warenwegNode($page, "variant:{$this->blend->id}"))->toMatchArray([
             'type' => 'product',
-            'label' => 'Abendtee',
+            'label' => 'Blend A',
             'sublabel' => '100 g',
             'matched' => true,
         ])->and(warenwegNodeIds($page))->toContain(
@@ -302,7 +302,7 @@ describe('variant anchor', function () {
 
 describe('compliance flags', function () {
     it('passes the supplier of a delivery with a frozen certificate', function () {
-        expect(warenwegNode(traceWarenweg('bag', $this->bagA->id), "supplier:{$this->galke->id}"))->toMatchArray([
+        expect(warenwegNode(traceWarenweg('bag', $this->bagA->id), "supplier:{$this->alpha->id}"))->toMatchArray([
             'badge' => 'DE-ÖKO-039',
             'gap' => false,
             'gapReasons' => [],
@@ -322,7 +322,7 @@ describe('compliance flags', function () {
     it('flags a supplier and delivery without a frozen certificate', function () {
         $page = traceWarenweg('bag', $this->bagM->id);
 
-        expect(warenwegNode($page, "supplier:{$this->ohnezert->id}"))->toMatchArray([
+        expect(warenwegNode($page, "supplier:{$this->uncertified->id}"))->toMatchArray([
             'badge' => null,
             'gap' => true,
             'gapReasons' => ['Lieferung ohne Kontrollstellen-Snapshot'],
@@ -358,7 +358,7 @@ describe('node detail', function () {
     it('describes a bag with its consumption', function () {
         $detail = traceWarenweg('bag', $this->bagA->id)->nodeDetail("bag:{$this->bagA->id}");
 
-        expect($detail['title'])->toBe('Kamille')
+        expect($detail['title'])->toBe('Material A')
             ->and($detail['amount'])->toBe(['total' => 1000.0, 'trashed' => 0.0, 'used' => 200.0, 'free' => 800.0])
             ->and($detail['rows'][0])->toBe(['label' => 'Charge', 'value' => 'K-100', 'highlight' => true]);
     });
@@ -375,8 +375,8 @@ describe('node detail', function () {
     it('describes a product with its recipe', function () {
         expect(traceWarenweg('product', $this->blend->product_id)->nodeDetail("product:{$this->blend->product_id}")['recipe'])
             ->toBe([
-                ['herb' => 'Kamille', 'percentage' => 50.0],
-                ['herb' => 'Minze', 'percentage' => 50.0],
+                ['herb' => 'Material A', 'percentage' => 50.0],
+                ['herb' => 'Material B', 'percentage' => 50.0],
             ]);
     });
 
@@ -384,9 +384,9 @@ describe('node detail', function () {
         $page = traceWarenweg('bag', $this->bagA->id);
 
         expect($page->nodeDetail("filling:{$this->blendFilling->id}"))->toMatchArray([
-            'title' => 'Abendtee',
+            'title' => 'Blend A',
             'count' => 4,
-        ])->and($page->nodeDetail("supplier:{$this->galke->id}")['rows'])->toContain(
+        ])->and($page->nodeDetail("supplier:{$this->alpha->id}")['rows'])->toContain(
             ['label' => 'Kontrollstellen-Nr. (aktuell)', 'value' => 'DE-ÖKO-039', 'highlight' => true],
         );
     });
@@ -405,11 +405,11 @@ describe('trace-charge tool', function () {
             ->assertOk()
             ->assertSee("Bag #{$this->bagA->id}, Charge K-100")
             ->assertSee("Bag #{$this->bagB->id}, Charge K-100")
-            ->assertSee('Galke GmbH (Galke)')
-            ->assertSee('Kontrollstelle: DE-ÖKO-039 (Zertifikat GALKE-2026)')
-            ->assertSee('Abendtee')
+            ->assertSee('Alpha Supply GmbH (Alpha Supply)')
+            ->assertSee('Kontrollstelle: DE-ÖKO-039 (Zertifikat CERT-2026-A)')
+            ->assertSee('Blend A')
             ->assertSee('Abfüllung Charge 2602101 am 10.02.2026')
-            ->assertSee('Kamillentee');
+            ->assertSee('Product A');
     });
 
     it('reports a bag without a frozen certificate', function () {

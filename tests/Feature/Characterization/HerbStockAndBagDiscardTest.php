@@ -8,8 +8,8 @@ use Filament\Actions\Testing\TestAction;
 use Livewire\Livewire;
 
 beforeEach(function () {
-    $this->herb = herbNamed('Kamille');
-    $this->variant = teaVariant('Kamillentee', [$this->herb->id => 100]);
+    $this->herb = materialNamed('Material A');
+    $this->variant = productVariant('Product A', [$this->herb->id => 100]);
 });
 
 /**
@@ -26,21 +26,21 @@ function drawFromBag(Bag $bag, float ...$grams): Bag
 
 describe('bag balance', function () {
     it('subtracts every ingredient draw from the bag size', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000), 125.5, 200, 74.25);
+        $bag = drawFromBag(containerOf($this->herb, 1000), 125.5, 200, 74.25);
 
         expect($bag->getCurrent())->toBe(600.25)
             ->and($bag->getCurrentWithTrashed())->toBe(600.25);
     });
 
     it('also subtracts the trashed grams in the with-trashed balance', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000, ['trashed' => 50]), 125.5);
+        $bag = drawFromBag(containerOf($this->herb, 1000, ['trashed' => 50]), 125.5);
 
         expect($bag->getCurrent())->toBe(874.5)
             ->and($bag->getCurrentWithTrashed())->toBe(824.5);
     });
 
     it('goes negative when a bag is overdrawn', function () {
-        $bag = drawFromBag(bagOf($this->herb, 500), 400, 150);
+        $bag = drawFromBag(containerOf($this->herb, 500), 400, 150);
 
         expect($bag->getCurrent())->toBe(-50.0);
     });
@@ -48,7 +48,7 @@ describe('bag balance', function () {
 
 describe('discarding a bag', function () {
     it('books the floored remainder as trashed and soft-deletes the bag', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000), 300);
+        $bag = drawFromBag(containerOf($this->herb, 1000), 300);
 
         expect($bag->discard())->toBeTrue();
 
@@ -59,7 +59,7 @@ describe('discarding a bag', function () {
     });
 
     it('floors a half-gram remainder instead of rounding the bag negative', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000), 125.5);
+        $bag = drawFromBag(containerOf($this->herb, 1000), 125.5);
 
         $bag->discard();
 
@@ -69,7 +69,7 @@ describe('discarding a bag', function () {
     });
 
     it('records zero waste for an overdrawn bag instead of a negative amount', function () {
-        $bag = drawFromBag(bagOf($this->herb, 500), 550);
+        $bag = drawFromBag(containerOf($this->herb, 500), 550);
 
         $bag->discard();
 
@@ -80,7 +80,7 @@ describe('discarding a bag', function () {
     });
 
     it('overwrites an earlier partial waste booking with the full remainder', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000, ['trashed' => 100]), 200);
+        $bag = drawFromBag(containerOf($this->herb, 1000, ['trashed' => 100]), 200);
 
         $bag->discard();
 
@@ -91,8 +91,8 @@ describe('discarding a bag', function () {
 describe('herb stock', function () {
     it('sums the bags with-trashed balances', function () {
         $bags = collect([
-            drawFromBag(bagOf($this->herb, 1000), 125.55),
-            bagOf($this->herb, 500, ['trashed' => 100]),
+            drawFromBag(containerOf($this->herb, 1000), 125.55),
+            containerOf($this->herb, 500, ['trashed' => 100]),
         ]);
 
         // 874.45 + 400 = 1274.45, rounded to one decimal.
@@ -101,8 +101,8 @@ describe('herb stock', function () {
 
     it('clamps an overdrawn herb to zero', function () {
         $bags = collect([
-            drawFromBag(bagOf($this->herb, 500), 600),
-            bagOf($this->herb, 50),
+            drawFromBag(containerOf($this->herb, 500), 600),
+            containerOf($this->herb, 50),
         ]);
 
         expect(HerbStock::forBags($bags))->toBe(0.0);
@@ -125,11 +125,11 @@ describe('Entsorgen in the bag table', function () {
     });
 
     it('discards the bag instead of a raw delete', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000), 250);
+        $bag = drawFromBag(containerOf($this->herb, 1000), 250);
 
         Livewire::test(ListBags::class)
             ->callAction(TestAction::make('delete')->table($bag))
-            ->assertNotified('Sack entsorgt');
+            ->assertNotified('Gebinde entsorgt');
 
         $bag = Bag::withTrashed()->find($bag->id);
         expect($bag->trashed())->toBeTrue()
@@ -138,11 +138,11 @@ describe('Entsorgen in the bag table', function () {
     });
 
     it('discards the bag from the edit page header', function () {
-        $bag = drawFromBag(bagOf($this->herb, 1000), 125.5);
+        $bag = drawFromBag(containerOf($this->herb, 1000), 125.5);
 
         Livewire::test(EditBag::class, ['record' => $bag->id])
             ->callAction('delete')
-            ->assertNotified('Sack entsorgt');
+            ->assertNotified('Gebinde entsorgt');
 
         $bag = Bag::withTrashed()->find($bag->id);
         expect($bag->trashed())->toBeTrue()
@@ -151,8 +151,8 @@ describe('Entsorgen in the bag table', function () {
     });
 
     it('discards every selected bag in bulk', function () {
-        $first = drawFromBag(bagOf($this->herb, 1000), 400);
-        $second = bagOf($this->herb, 500);
+        $first = drawFromBag(containerOf($this->herb, 1000), 400);
+        $second = containerOf($this->herb, 500);
 
         Livewire::test(ListBags::class)
             ->selectTableRecords([$first->id, $second->id])

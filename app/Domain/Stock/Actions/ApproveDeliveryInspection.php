@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Release a delivery after its goods-inbound inspection: lots that were only
- * waiting for this inspection become unrestricted and the delivery's sacks
+ * waiting for this inspection become unrestricted and the delivery's containers
  * move from quarantine to the warehouse. Blocked lots stay where they are.
  */
 class ApproveDeliveryInspection

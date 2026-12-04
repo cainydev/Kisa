@@ -2,7 +2,7 @@
 
 namespace App\Domain\Stock\Actions;
 
-use App\Domain\Stock\DTOs\ReceivedBagInput;
+use App\Domain\Stock\DTOs\ReceivedContainerInput;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Models\Delivery;
 use App\Models\User;
@@ -11,7 +11,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Record a delivery (Wareneingang): the delivery, its sacks and their
+ * Record a delivery (Wareneingang): the delivery, its containers and their
  * receipt, and the supplier's organic certificate frozen onto it.
  */
 class ReceiveDelivery
@@ -23,7 +23,7 @@ class ReceiveDelivery
 
     /**
      * @param  array<string, mixed>  $bioInspection
-     * @param  list<ReceivedBagInput>  $bags
+     * @param  list<ReceivedContainerInput>  $bags
      */
     public function execute(
         int $supplierId,

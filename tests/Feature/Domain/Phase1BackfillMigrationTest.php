@@ -112,43 +112,43 @@ beforeEach(function () {
 
     rollBackPhaseOne();
 
-    $this->galke = Supplier::factory()->create(['shortname' => 'Galke']);
-    $this->other = Supplier::factory()->create(['shortname' => 'Andere']);
+    $this->alpha = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
+    $this->other = Supplier::factory()->create(['shortname' => 'Beta Supply']);
 
-    $this->kamille = legacyHerb('Kamille', $this->galke->id);
-    $this->minze = legacyHerb('Minze', $this->galke->id);
+    $this->materialA = legacyHerb('Material A', $this->alpha->id);
+    $this->materialB = legacyHerb('Material B', $this->alpha->id);
 
-    $approved = legacyDelivery($this->galke, approved: true);
-    $laterApproved = legacyDelivery($this->galke, approved: true);
+    $approved = legacyDelivery($this->alpha, approved: true);
+    $laterApproved = legacyDelivery($this->alpha, approved: true);
     $otherSupplier = legacyDelivery($this->other, approved: true);
-    $unreleased = legacyDelivery($this->galke, approved: false);
+    $unreleased = legacyDelivery($this->alpha, approved: false);
 
     $this->bags = [
-        'kamille 57989' => legacyBag($this->kamille, '57989', $approved, ['bestbefore' => '2027-03-31']),
-        'kamille 57989 again, discarded' => legacyBag($this->kamille, '57989 ', $laterApproved, [
+        'materialA 57989' => legacyBag($this->materialA, '57989', $approved, ['bestbefore' => '2027-03-31']),
+        'materialA 57989 again, discarded' => legacyBag($this->materialA, '57989 ', $laterApproved, [
             'bestbefore' => '2027-06-30',
             'trashed' => 400,
             'deleted_at' => now(),
         ]),
-        'minze 57989' => legacyBag($this->minze, '57989', $approved),
-        'kamille 33223 galke' => legacyBag($this->kamille, '33223', $approved),
-        'kamille 33223 other' => legacyBag($this->kamille, '33223', $otherSupplier),
-        'kamille qs-7' => legacyBag($this->kamille, 'qs-7', $unreleased),
-        'kamille QS-7' => legacyBag($this->kamille, 'QS-7', $unreleased),
-        'minze used' => legacyBag($this->minze, 'USED-1', $unreleased),
-        'kamille loose conventional' => legacyBag($this->kamille, 'LOSE', null, ['bio' => false]),
+        'materialB 57989' => legacyBag($this->materialB, '57989', $approved),
+        'materialA 33223 alpha' => legacyBag($this->materialA, '33223', $approved),
+        'materialA 33223 other' => legacyBag($this->materialA, '33223', $otherSupplier),
+        'materialA qs-7' => legacyBag($this->materialA, 'qs-7', $unreleased),
+        'materialA QS-7' => legacyBag($this->materialA, 'QS-7', $unreleased),
+        'materialB used' => legacyBag($this->materialB, 'USED-1', $unreleased),
+        'materialA loose conventional' => legacyBag($this->materialA, 'LOSE', null, ['bio' => false]),
     ];
 
-    $type = ProductType::create(['name' => 'Mischung', 'compound' => true]);
-    $this->blend = Product::create(['name' => 'Abendtee', 'product_type_id' => $type->id]);
+    $type = ProductType::create(['name' => 'Blend', 'compound' => true]);
+    $this->blend = Product::create(['name' => 'Blend A', 'product_type_id' => $type->id]);
     $this->doubled = Product::create(['name' => 'Doppelt', 'product_type_id' => $type->id]);
     $this->plain = Product::create(['name' => 'Ohne Rezept', 'product_type_id' => $type->id]);
 
     DB::table('herb_product')->insert([
-        ['product_id' => $this->blend->id, 'herb_id' => $this->kamille, 'percentage' => 60, 'created_at' => '2024-05-01 12:00:00', 'updated_at' => null],
-        ['product_id' => $this->blend->id, 'herb_id' => $this->minze, 'percentage' => 40, 'created_at' => '2024-03-01 08:00:00', 'updated_at' => null],
-        ['product_id' => $this->doubled->id, 'herb_id' => $this->kamille, 'percentage' => 50, 'created_at' => null, 'updated_at' => null],
-        ['product_id' => $this->doubled->id, 'herb_id' => $this->kamille, 'percentage' => 50, 'created_at' => null, 'updated_at' => null],
+        ['product_id' => $this->blend->id, 'herb_id' => $this->materialA, 'percentage' => 60, 'created_at' => '2024-05-01 12:00:00', 'updated_at' => null],
+        ['product_id' => $this->blend->id, 'herb_id' => $this->materialB, 'percentage' => 40, 'created_at' => '2024-03-01 08:00:00', 'updated_at' => null],
+        ['product_id' => $this->doubled->id, 'herb_id' => $this->materialA, 'percentage' => 50, 'created_at' => null, 'updated_at' => null],
+        ['product_id' => $this->doubled->id, 'herb_id' => $this->materialA, 'percentage' => 50, 'created_at' => null, 'updated_at' => null],
     ]);
 
     $this->variant = legacyRow('variants', ['product_id' => $this->blend->id, 'size' => 100, 'sku' => 'ABEND-100', 'stock' => -2]);
@@ -157,8 +157,8 @@ beforeEach(function () {
     $position = legacyRow('bottle_positions', ['bottle_id' => $bottle, 'variant_id' => $this->variant, 'count' => 1]);
     legacyRow('ingredients', [
         'bottle_position_id' => $position,
-        'herb_id' => $this->minze,
-        'bag_id' => $this->bags['minze used'],
+        'herb_id' => $this->materialB,
+        'bag_id' => $this->bags['materialB used'],
         'amount' => 40,
     ]);
 });
@@ -175,8 +175,8 @@ describe('items backfill', function () {
         $herbItems = DB::table('herbs')->join('items', 'items.id', '=', 'herbs.item_id')->pluck('items.type', 'herbs.id');
         $variantItem = DB::table('items')->where('id', DB::table('variants')->where('id', $this->variant)->value('item_id'))->first();
 
-        expect($herbItems->all())->toBe([$this->kamille => 'herb', $this->minze => 'herb'])
-            ->and($variantItem->type)->toBe('variant')
+        expect($herbItems->all())->toBe([$this->materialA => 'raw_material', $this->materialB => 'raw_material'])
+            ->and($variantItem->type)->toBe('finished_good')
             ->and($variantItem->base_unit)->toBe('piece')
             ->and($variantItem->stock_source)->toBe('external')
             ->and(DB::table('items')->count())->toBe(3);
@@ -185,7 +185,7 @@ describe('items backfill', function () {
     it('makes the item link mandatory', function () {
         migratePhaseOne();
 
-        expect(fn () => DB::table('herbs')->insert(['name' => 'Ohne', 'fullname' => 'Ohne', 'supplier_id' => $this->galke->id]))
+        expect(fn () => DB::table('herbs')->insert(['name' => 'Ohne', 'fullname' => 'Ohne', 'supplier_id' => $this->alpha->id]))
             ->toThrow(QueryException::class);
     });
 });
@@ -201,7 +201,7 @@ describe('recipe backfill', function () {
             ->and($version->note)->toBe('Initial backfill from herb_product')
             ->and($version->created_by)->toBeNull()
             ->and($version->lines->mapWithKeys(fn ($line) => [$line->item->herb->name => $line->percentage])->all())
-            ->toBe(['Kamille' => '60.000', 'Minze' => '40.000']);
+            ->toBe(['Material A' => '60.000', 'Material B' => '40.000']);
     });
 
     it('merges a herb listed twice into one line with the summed share', function () {
@@ -236,11 +236,11 @@ describe('lots backfill', function () {
             ->and(Lot::count())->toBe(7);
     });
 
-    it('groups one supplier charge across deliveries and keeps each sack MHD', function () {
+    it('groups one supplier charge across deliveries and keeps each container MHD', function () {
         migratePhaseOne();
 
-        $first = Bag::withTrashed()->find($this->bags['kamille 57989']);
-        $discarded = Bag::withTrashed()->find($this->bags['kamille 57989 again, discarded']);
+        $first = Bag::withTrashed()->find($this->bags['materialA 57989']);
+        $discarded = Bag::withTrashed()->find($this->bags['materialA 57989 again, discarded']);
 
         expect($discarded->lot_id)->toBe($first->lot_id)
             ->and($first->lot->supplier_lot_number)->toBe('57989')
@@ -252,32 +252,32 @@ describe('lots backfill', function () {
     it('separates a shared charge by herb and by supplier', function () {
         migratePhaseOne();
 
-        expect(lotOf($this->bags['minze 57989']))->not->toBe(lotOf($this->bags['kamille 57989']))
-            ->and(lotOf($this->bags['kamille 33223 other']))->not->toBe(lotOf($this->bags['kamille 33223 galke']))
-            ->and(Lot::find(lotOf($this->bags['kamille 33223 other']))->supplier_id)->toBe($this->other->id);
+        expect(lotOf($this->bags['materialB 57989']))->not->toBe(lotOf($this->bags['materialA 57989']))
+            ->and(lotOf($this->bags['materialA 33223 other']))->not->toBe(lotOf($this->bags['materialA 33223 alpha']))
+            ->and(Lot::find(lotOf($this->bags['materialA 33223 other']))->supplier_id)->toBe($this->other->id);
     });
 
     it('groups charges that differ only in case, as MariaDB would', function () {
         migratePhaseOne();
 
-        expect(lotOf($this->bags['kamille QS-7']))->toBe(lotOf($this->bags['kamille qs-7']))
-            ->and(Lot::find(lotOf($this->bags['kamille qs-7']))->supplier_lot_number)->toBe('qs-7');
+        expect(lotOf($this->bags['materialA QS-7']))->toBe(lotOf($this->bags['materialA qs-7']))
+            ->and(Lot::find(lotOf($this->bags['materialA qs-7']))->supplier_lot_number)->toBe('qs-7');
     });
 
     it('holds an unreleased, untouched lot in quality inspection', function () {
         migratePhaseOne();
 
-        expect(Lot::find(lotOf($this->bags['kamille qs-7']))->status->value)->toBe('quality_inspection')
-            ->and(Lot::find(lotOf($this->bags['minze used']))->status->value)->toBe('unrestricted')
-            ->and(Lot::find(lotOf($this->bags['kamille 57989']))->status->value)->toBe('unrestricted');
+        expect(Lot::find(lotOf($this->bags['materialA qs-7']))->status->value)->toBe('quality_inspection')
+            ->and(Lot::find(lotOf($this->bags['materialB used']))->status->value)->toBe('unrestricted')
+            ->and(Lot::find(lotOf($this->bags['materialA 57989']))->status->value)->toBe('unrestricted');
     });
 
     it('takes the herb supplier and bio flag for a loose conventional bag', function () {
         migratePhaseOne();
 
-        $lot = Lot::find(lotOf($this->bags['kamille loose conventional']));
+        $lot = Lot::find(lotOf($this->bags['materialA loose conventional']));
 
-        expect($lot->supplier_id)->toBe($this->galke->id)
+        expect($lot->supplier_id)->toBe($this->alpha->id)
             ->and($lot->is_organic)->toBeFalse();
     });
 

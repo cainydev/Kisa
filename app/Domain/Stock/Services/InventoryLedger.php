@@ -30,7 +30,7 @@ use Illuminate\Support\Facades\DB;
  * The only writer of stock. Every document is a balanced double entry: each
  * line moves a quantity out of one location and into another, so a
  * document's entries always sum to zero. Internal locations keep a
- * materialised, never-negative balance per item/lot/sack.
+ * materialised, never-negative balance per item/lot/container.
  */
 class InventoryLedger
 {
@@ -283,11 +283,11 @@ class InventoryLedger
             $bag = $line->bagId !== null ? $bags->get($line->bagId) : null;
 
             if ($line->bagId !== null && ($bag === null || $bag->lot_id !== $line->lotId)) {
-                throw new DomainException("Line {$number}: sack #{$line->bagId} does not belong to lot #{$line->lotId}.");
+                throw new DomainException("Line {$number}: container #{$line->bagId} does not belong to lot #{$line->lotId}.");
             }
 
             if ($item->is_container_tracked && $bag === null) {
-                throw new DomainException("Line {$number}: item #{$item->id} is tracked per sack and needs a sack.");
+                throw new DomainException("Line {$number}: item #{$item->id} is tracked per container and needs a container.");
             }
 
             $consumes = $draft->type === StockDocumentType::ProductionIssue

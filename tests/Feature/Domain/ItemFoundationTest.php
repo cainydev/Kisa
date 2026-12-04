@@ -18,30 +18,30 @@ use Illuminate\Database\QueryException;
  */
 function plainVariant(int $stock = 0): Variant
 {
-    $type = ProductType::firstOrCreate(['name' => 'Einzelkraut'], ['compound' => false]);
-    $product = Product::create(['name' => 'Kamillentee', 'product_type_id' => $type->id]);
+    $type = ProductType::firstOrCreate(['name' => 'Single'], ['compound' => false]);
+    $product = Product::create(['name' => 'Product A', 'product_type_id' => $type->id]);
 
     return Variant::create(['product_id' => $product->id, 'size' => 100, 'stock' => $stock]);
 }
 
 describe('item provisioning', function () {
     it('gives a new herb a gram-based, ledger-stocked, lot and container tracked item', function () {
-        $item = herbNamed('Kamille')->item;
+        $item = materialNamed('Material A')->item;
 
         expect($item)->toBeInstanceOf(Item::class)
-            ->and($item->type)->toBe(ItemType::Herb)
+            ->and($item->type)->toBe(ItemType::RawMaterial)
             ->and($item->base_unit)->toBe(UnitOfMeasure::Gram)
             ->and($item->stock_source)->toBe(StockSource::Ledger)
             ->and($item->is_lot_tracked)->toBeTrue()
             ->and($item->is_container_tracked)->toBeTrue()
-            ->and($item->herb->name)->toBe('Kamille');
+            ->and($item->herb->name)->toBe('Material A');
     });
 
     it('gives a new variant a piece-based, externally stocked, untracked item', function () {
         $variant = plainVariant();
         $item = $variant->item;
 
-        expect($item->type)->toBe(ItemType::Variant)
+        expect($item->type)->toBe(ItemType::FinishedGood)
             ->and($item->base_unit)->toBe(UnitOfMeasure::Piece)
             ->and($item->stock_source)->toBe(StockSource::External)
             ->and($item->is_lot_tracked)->toBeFalse()
@@ -51,8 +51,8 @@ describe('item provisioning', function () {
 
     it('gives every herb and variant its own item', function () {
         $itemIds = [
-            herbNamed('Kamille')->item_id,
-            herbNamed('Minze')->item_id,
+            materialNamed('Material A')->item_id,
+            materialNamed('Material B')->item_id,
             plainVariant()->item_id,
             plainVariant()->item_id,
         ];
@@ -61,7 +61,7 @@ describe('item provisioning', function () {
     });
 
     it('keeps an item that was assigned explicitly', function () {
-        $item = Item::createForHerb();
+        $item = Item::createRawMaterial();
 
         expect(Herb::factory()->create(['item_id' => $item->id])->item_id)->toBe($item->id);
     });
@@ -95,7 +95,7 @@ describe('variant stock snapshot', function () {
 
 describe('item integrity', function () {
     it('refuses to delete an item a herb still points at', function () {
-        $herb = herbNamed('Kamille');
+        $herb = materialNamed('Material A');
 
         expect(fn () => $herb->item->delete())->toThrow(QueryException::class);
         expect(Item::whereKey($herb->item_id)->exists())->toBeTrue();
@@ -108,7 +108,7 @@ describe('item integrity', function () {
     });
 
     it('refuses to share one item between two herbs', function () {
-        $herb = herbNamed('Kamille');
+        $herb = materialNamed('Material A');
 
         expect(fn () => Herb::factory()->create(['item_id' => $herb->item_id]))->toThrow(QueryException::class);
     });

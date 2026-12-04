@@ -26,7 +26,7 @@ use Illuminate\Support\Facades\DB;
 function drawHistorically(Bag $bag, array $draws): void
 {
     $variant = Variant::where('product_id', $bag->herb->products()->value('products.id'))->first()
-        ?? teaVariant("{$bag->herb->name}tee", [$bag->herb_id => 100]);
+        ?? productVariant("Product of {$bag->herb->name}", [$bag->herb_id => 100]);
 
     foreach ($draws as $date => $grams) {
         bottleFrom($variant, 1, $date, [$bag], [$bag->id => $grams]);
@@ -35,7 +35,7 @@ function drawHistorically(Bag $bag, array $draws): void
 
 function legacyBagOf(Herb $herb, int $size, string $deliveredOn, array $attributes = []): Bag
 {
-    return bagOf($herb, $size, ['delivery_id' => deliveryOn($deliveredOn, $herb->supplier)->id, ...$attributes]);
+    return containerOf($herb, $size, ['delivery_id' => deliveryOn($deliveredOn, $herb->supplier)->id, ...$attributes]);
 }
 
 /**
@@ -75,44 +75,44 @@ function reasonsOf(Bag $bag): array
 
 beforeEach(function () {
     // Normal: two fractional draws; a sibling with a partial waste booking.
-    $this->kamille = herbNamed('Kamille');
-    $this->normal = legacyBagOf($this->kamille, 1000, '2026-01-10');
+    $this->materialA = materialNamed('Material A');
+    $this->normal = legacyBagOf($this->materialA, 1000, '2026-01-10');
     drawHistorically($this->normal, ['2026-02-01' => 125.5, '2026-02-15' => 74.25]);
-    $this->partlyWasted = legacyBagOf($this->kamille, 500, '2026-01-10', ['trashed' => 100]);
+    $this->partlyWasted = legacyBagOf($this->materialA, 500, '2026-01-10', ['trashed' => 100]);
 
     // Group A: discarded with the half-gram remainder rounded up into trashed.
-    $this->rounded = legacyBagOf(herbNamed('Minze'), 1000, '2026-01-12');
+    $this->rounded = legacyBagOf(materialNamed('Material B'), 1000, '2026-01-12');
     drawHistorically($this->rounded, ['2026-02-03' => 958.5]);
     $this->rounded->forceFill(['trashed' => 42])->save();
     $this->rounded->delete();
 
     // Group B: the last draw takes the bag 120.5 g below zero.
-    $this->drifted = legacyBagOf(herbNamed('Salbei'), 500, '2026-01-15');
+    $this->drifted = legacyBagOf(materialNamed('Material C'), 500, '2026-01-15');
     drawHistorically($this->drifted, ['2026-03-01' => 300, '2026-03-05' => 320.5]);
 
     // Group C: overdrawn on day 1, drawn again on day 2.
-    $this->unattributed = legacyBagOf(herbNamed('Thymian'), 200, '2026-01-20');
+    $this->unattributed = legacyBagOf(materialNamed('Material D'), 200, '2026-01-20');
     drawHistorically($this->unattributed, ['2026-04-01' => 250, '2026-04-02' => 100]);
 
     // Overdrawn and discarded with the old negative trashed.
-    $this->negativeTrash = legacyBagOf(herbNamed('Melisse'), 1000, '2026-01-25');
+    $this->negativeTrash = legacyBagOf(materialNamed('Material E'), 1000, '2026-01-25');
     drawHistorically($this->negativeTrash, ['2026-05-01' => 1384]);
     $this->negativeTrash->forceFill(['trashed' => -384])->save();
     $this->negativeTrash->delete();
 
     // Raw-deleted through the old "Entsorgen": 1000 g left, trashed 0.
-    $this->rawDeleted = legacyBagOf(herbNamed('Lavendel'), 1000, '2026-02-01');
+    $this->rawDeleted = legacyBagOf(materialNamed('Material F'), 1000, '2026-02-01');
     $this->rawDeleted->delete();
 
     // Unreleased and untouched: still in quality inspection.
-    $this->held = legacyBagOf(herbNamed('Ringelblume'), 2000, '2026-06-01');
+    $this->held = legacyBagOf(materialNamed('Material G'), 2000, '2026-06-01');
     $this->held->lot->update(['status' => LotStatus::QualityInspection]);
 
     // An overdrawn active bag next to a healthy one of the same herb.
-    $this->pfefferminze = herbNamed('Pfefferminze');
-    $this->overdrawnSibling = legacyBagOf($this->pfefferminze, 100, '2026-01-05');
+    $this->materialH = materialNamed('Material H');
+    $this->overdrawnSibling = legacyBagOf($this->materialH, 100, '2026-01-05');
     drawHistorically($this->overdrawnSibling, ['2026-02-01' => 130]);
-    $this->healthySibling = legacyBagOf($this->pfefferminze, 500, '2026-01-05');
+    $this->healthySibling = legacyBagOf($this->materialH, 500, '2026-01-05');
 
     $this->report = app(BackfillHistoricalLedger::class)->run();
 });
@@ -153,7 +153,7 @@ describe('historical backfill', function () {
     });
 
     it('matches the canonical herb stock for every herb without an overdrawn sibling', function () {
-        foreach (Herb::where('id', '!=', $this->pfefferminze->id)->get() as $herb) {
+        foreach (Herb::where('id', '!=', $this->materialH->id)->get() as $herb) {
             expect(internalStockOfHerb($herb))->toBe(HerbStock::forBags($herb->bags), $herb->name);
         }
     });
@@ -162,8 +162,8 @@ describe('historical backfill', function () {
         // HerbStock sums per-bag remainders, so the -30 g of the overdrawn bag
         // eats into its sibling; the ledger books the overdraw as an adjustment
         // and keeps the sibling's 500 g whole.
-        expect(HerbStock::forBags($this->pfefferminze->bags))->toBe(470.0)
-            ->and(internalStockOfHerb($this->pfefferminze))->toBe(500.0)
+        expect(HerbStock::forBags($this->materialH->bags))->toBe(470.0)
+            ->and(internalStockOfHerb($this->materialH))->toBe(500.0)
             ->and(internalStockOf($this->overdrawnSibling))->toBe('0.000');
     });
 

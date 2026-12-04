@@ -12,7 +12,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * The permanent master-data identity of anything KISA stocks, consumes or
- * sells. Herbs and variants each own exactly one Item.
+ * sells. During the transition each legacy raw-material row (herbs) and each
+ * finished-good row (variants) owns exactly one Item.
  */
 class Item extends Model
 {
@@ -30,12 +31,13 @@ class Item extends Model
     }
 
     /**
-     * A raw herb: weighed in grams, stocked in our ledger, tracked per lot and sack.
+     * A raw material: weighed in grams, stocked in our ledger, tracked per lot
+     * and per container.
      */
-    public static function createForHerb(): self
+    public static function createRawMaterial(): self
     {
         return self::create([
-            'type' => ItemType::Herb,
+            'type' => ItemType::RawMaterial,
             'base_unit' => UnitOfMeasure::Gram,
             'stock_source' => StockSource::Ledger,
             'is_lot_tracked' => true,
@@ -44,12 +46,13 @@ class Item extends Model
     }
 
     /**
-     * A sellable variant: counted in pieces, stock owned by Billbee.
+     * A finished good: counted in pieces, its stock owned by the external
+     * sales system.
      */
-    public static function createForVariant(): self
+    public static function createFinishedGood(): self
     {
         return self::create([
-            'type' => ItemType::Variant,
+            'type' => ItemType::FinishedGood,
             'base_unit' => UnitOfMeasure::Piece,
             'stock_source' => StockSource::External,
             'is_lot_tracked' => false,
@@ -57,11 +60,17 @@ class Item extends Model
         ]);
     }
 
+    /**
+     * The legacy raw-material row bridged to this item.
+     */
     public function herb(): HasOne
     {
         return $this->hasOne(Herb::class);
     }
 
+    /**
+     * The legacy finished-good row bridged to this item.
+     */
     public function variant(): HasOne
     {
         return $this->hasOne(Variant::class);

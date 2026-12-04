@@ -19,7 +19,7 @@ use Illuminate\Support\Collection;
 
 /**
  * Move the whole of the given balances to one location in a single document:
- * releasing quarantine, blocking a lot, draining a sack to scrap.
+ * releasing quarantine, blocking a lot, draining a container to scrap.
  */
 class MoveBalances
 {
@@ -74,7 +74,7 @@ class MoveBalances
     }
 
     /**
-     * Positive balances at one internal location, filtered by lot, sack or delivery.
+     * Positive balances at one internal location, filtered by lot, container or delivery.
      *
      * @param  array{lot_id?: int, bag_id?: int, bag_ids?: list<int>}  $scope
      * @return Collection<int, StockBalance>

@@ -14,9 +14,9 @@ use DomainException;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Close a sack (Sack ist leer / Entsorgen): whatever the ledger still holds
- * for it is booked as lost and the sack is discarded. Closing a closed sack
- * does nothing.
+ * Close a container (Gebinde ist leer / Entsorgen): whatever the ledger still
+ * holds for it is booked as lost and the container is discarded. Closing a
+ * closed container does nothing.
  */
 class CloseEmptyContainer
 {
@@ -31,9 +31,9 @@ class CloseEmptyContainer
     public function __construct(private MoveBalances $moveBalances) {}
 
     /**
-     * @return StockDocument|null the loss, or null when nothing was left or the sack was already closed
+     * @return StockDocument|null the loss, or null when nothing was left or the container was already closed
      *
-     * @throws DomainException when the reason cannot close a sack
+     * @throws DomainException when the reason cannot close a container
      */
     public function execute(
         Bag $bag,
@@ -44,11 +44,11 @@ class CloseEmptyContainer
         ?string $note = null,
     ): ?StockDocument {
         if (! in_array($reason, self::REASONS, true)) {
-            throw new DomainException("\"{$reason->value}\" ist kein Grund, einen Sack zu schließen.");
+            throw new DomainException("\"{$reason->value}\" ist kein Grund, ein Gebinde zu schließen.");
         }
 
         return DB::transaction(function () use ($bag, $reason, $occurredAt, $actor, $actorSource, $note): ?StockDocument {
-            $bag = Bag::withTrashed()->with(['herb', 'lot'])->lockForUpdate()->findOrFail($bag->id);
+            $bag = Bag::withTrashed()->with('lot')->lockForUpdate()->findOrFail($bag->id);
 
             if ($bag->trashed()) {
                 return null;

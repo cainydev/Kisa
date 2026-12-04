@@ -7,29 +7,29 @@ use App\Models\Supplier;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
-    $this->galke = Supplier::factory()->create(['shortname' => 'Galke']);
-    $this->kamille = herbNamed('Kamille');
+    $this->alpha = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
+    $this->materialA = materialNamed('Material A');
 });
 
 describe('lot resolution', function () {
-    it('groups sacks of one supplier charge across deliveries into one lot', function () {
-        $first = bagOf($this->kamille, 1000, [
+    it('groups containers of one supplier charge across deliveries into one lot', function () {
+        $first = containerOf($this->materialA, 1000, [
             'charge' => '57989',
             'bestbefore' => '2027-03-31',
-            'delivery_id' => deliveryOn('2026-01-10', $this->galke)->id,
+            'delivery_id' => deliveryOn('2026-01-10', $this->alpha)->id,
         ]);
-        $second = bagOf($this->kamille, 500, [
+        $second = containerOf($this->materialA, 500, [
             'charge' => ' 57989 ',
             'bestbefore' => '2027-06-30',
-            'delivery_id' => deliveryOn('2026-03-15', $this->galke)->id,
+            'delivery_id' => deliveryOn('2026-03-15', $this->alpha)->id,
         ]);
 
         $lot = $first->lot;
 
         expect(Lot::count())->toBe(1)
             ->and($second->lot_id)->toBe($lot->id)
-            ->and($lot->item_id)->toBe($this->kamille->item_id)
-            ->and($lot->supplier_id)->toBe($this->galke->id)
+            ->and($lot->item_id)->toBe($this->materialA->item_id)
+            ->and($lot->supplier_id)->toBe($this->alpha->id)
             ->and($lot->supplier_lot_number)->toBe('57989')
             ->and($lot->status)->toBe(LotStatus::Unrestricted)
             ->and($lot->is_organic)->toBeTrue()
@@ -38,48 +38,48 @@ describe('lot resolution', function () {
     });
 
     it('matches the supplier charge case-insensitively', function () {
-        $delivery = deliveryOn('2026-01-10', $this->galke);
+        $delivery = deliveryOn('2026-01-10', $this->alpha);
 
-        $lower = bagOf($this->kamille, 1000, ['charge' => 'ab-12', 'delivery_id' => $delivery->id]);
-        $upper = bagOf($this->kamille, 1000, ['charge' => 'AB-12', 'delivery_id' => $delivery->id]);
+        $lower = containerOf($this->materialA, 1000, ['charge' => 'ab-12', 'delivery_id' => $delivery->id]);
+        $upper = containerOf($this->materialA, 1000, ['charge' => 'AB-12', 'delivery_id' => $delivery->id]);
 
         expect($upper->lot_id)->toBe($lower->lot_id);
     });
 
     it('keeps the same charge of two herbs in separate lots', function () {
-        $delivery = deliveryOn('2026-01-10', $this->galke);
+        $delivery = deliveryOn('2026-01-10', $this->alpha);
 
-        $kamille = bagOf($this->kamille, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
-        $minze = bagOf(herbNamed('Minze'), 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
+        $materialA = containerOf($this->materialA, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
+        $materialB = containerOf(materialNamed('Material B'), 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
 
-        expect($minze->lot_id)->not->toBe($kamille->lot_id)
+        expect($materialB->lot_id)->not->toBe($materialA->lot_id)
             ->and(Lot::count())->toBe(2);
     });
 
     it('keeps the same charge of two suppliers in separate lots', function () {
-        $galke = bagOf($this->kamille, 1000, ['charge' => '33223', 'delivery_id' => deliveryOn('2026-01-10', $this->galke)->id]);
-        $other = bagOf($this->kamille, 1000, ['charge' => '33223', 'delivery_id' => deliveryOn('2026-01-10')->id]);
+        $alpha = containerOf($this->materialA, 1000, ['charge' => '33223', 'delivery_id' => deliveryOn('2026-01-10', $this->alpha)->id]);
+        $other = containerOf($this->materialA, 1000, ['charge' => '33223', 'delivery_id' => deliveryOn('2026-01-10')->id]);
 
-        expect($other->lot_id)->not->toBe($galke->lot_id)
+        expect($other->lot_id)->not->toBe($alpha->lot_id)
             ->and($other->lot->supplier_id)->toBe($other->delivery->supplier_id);
     });
 
     it('falls back to the herb supplier for a bag without delivery', function () {
-        $bag = bagOf($this->kamille, 1000, ['charge' => 'LOSE-1']);
+        $bag = containerOf($this->materialA, 1000, ['charge' => 'LOSE-1']);
 
-        expect($bag->lot->supplier_id)->toBe($this->kamille->supplier_id);
+        expect($bag->lot->supplier_id)->toBe($this->materialA->supplier_id);
     });
 
-    it('records a conventional first sack as a non-organic lot', function () {
-        $bag = bagOf($this->kamille, 1000, ['charge' => 'KONV-1', 'bio' => false]);
+    it('records a conventional first container as a non-organic lot', function () {
+        $bag = containerOf($this->materialA, 1000, ['charge' => 'KONV-1', 'bio' => false]);
 
         expect($bag->lot->is_organic)->toBeFalse();
     });
 
     it('keeps a lot assigned explicitly', function () {
-        $lot = Lot::resolveFor($this->kamille->item_id, $this->galke->id, 'VORAB');
+        $lot = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'VORAB');
 
-        expect(bagOf($this->kamille, 1000, ['charge' => 'ANDERS', 'lot_id' => $lot->id])->lot_id)->toBe($lot->id);
+        expect(containerOf($this->materialA, 1000, ['charge' => 'ANDERS', 'lot_id' => $lot->id])->lot_id)->toBe($lot->id);
     });
 
     it('returns the lot a concurrent request created first', function () {
@@ -99,15 +99,15 @@ describe('lot resolution', function () {
             ]);
         });
 
-        $lot = Lot::resolveFor($this->kamille->item_id, $this->galke->id, 'RACE-1');
+        $lot = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'RACE-1');
 
         expect($lot->id)->toBe($winner)
             ->and(Lot::count())->toBe(1);
     });
 
     it('applies the default status only to a new lot', function () {
-        $lot = Lot::resolveFor($this->kamille->item_id, $this->galke->id, 'QS-1', defaultStatus: LotStatus::QualityInspection);
-        $same = Lot::resolveFor($this->kamille->item_id, $this->galke->id, 'QS-1', defaultStatus: LotStatus::Blocked);
+        $lot = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'QS-1', defaultStatus: LotStatus::QualityInspection);
+        $same = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'QS-1', defaultStatus: LotStatus::Blocked);
 
         expect($same->is($lot))->toBeTrue()
             ->and($same->status)->toBe(LotStatus::QualityInspection);
@@ -115,17 +115,17 @@ describe('lot resolution', function () {
 });
 
 describe('lot integrity', function () {
-    it('lists discarded sacks among its bags', function () {
-        $delivery = deliveryOn('2026-01-10', $this->galke);
-        $kept = bagOf($this->kamille, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
-        $discarded = bagOf($this->kamille, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
+    it('lists discarded containers among its bags', function () {
+        $delivery = deliveryOn('2026-01-10', $this->alpha);
+        $kept = containerOf($this->materialA, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
+        $discarded = containerOf($this->materialA, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
         $discarded->discard();
 
         expect($kept->lot->bags->pluck('id')->all())->toEqualCanonicalizing([$kept->id, $discarded->id]);
     });
 
     it('cannot be deleted', function () {
-        $lot = bagOf($this->kamille, 1000, ['charge' => '57989'])->lot;
+        $lot = containerOf($this->materialA, 1000, ['charge' => '57989'])->lot;
 
         expect(fn () => $lot->delete())->toThrow(LogicException::class, 'Lots cannot be deleted.');
         expect(Lot::whereKey($lot->id)->exists())->toBeTrue();
