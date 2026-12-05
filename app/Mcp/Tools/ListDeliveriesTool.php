@@ -25,7 +25,7 @@ class ListDeliveriesTool extends Tool
             'limit' => 'nullable|integer|min:1|max:200',
         ]);
 
-        $query = Delivery::query()->with('supplier')->latest('delivered_date');
+        $query = Delivery::query()->with('supplier')->withCount('containers')->latest('delivered_date');
 
         if (! empty($validated['supplier'])) {
             $supplier = $this->resolveSupplier($validated['supplier']);
@@ -50,9 +50,9 @@ class ListDeliveriesTool extends Tool
 
         $lines = $deliveries->map(function (Delivery $d): string {
             $cert = $d->certificateSummary() !== null ? '✓ '.$d->frozenOekoCode() : '⚠ kein Zertifikat';
-            $bags = $d->bags()->count();
+            $containers = $d->containers_count;
 
-            return "• #{$d->id} {$d->supplier?->shortname} am {$d->delivered_date->format('d.m.Y')} — {$bags} Gebinde — {$cert}";
+            return "• #{$d->id} {$d->supplier?->shortname} am {$d->delivered_date->format('d.m.Y')} — {$containers} Gebinde — {$cert}";
         })->implode("\n");
 
         return Response::text("Deliveries ({$deliveries->count()}):\n{$lines}");

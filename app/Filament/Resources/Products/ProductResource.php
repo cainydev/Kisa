@@ -4,13 +4,12 @@ namespace App\Filament\Resources\Products;
 
 use App\Domain\Catalog\Actions\PublishRecipeVersion;
 use App\Domain\Catalog\DTOs\RecipeLineInput;
+use App\Domain\Catalog\Models\Item;
 use App\Domain\Catalog\Models\RecipeLine;
 use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
-use App\Models\Herb;
 use App\Models\Product;
-use App\Models\RecipeIngredient;
 use App\Models\User;
 use App\Tables\Columns\VariantColumn;
 use Closure;
@@ -113,20 +112,20 @@ class ProductResource extends Resource
                             ->maxWidth('xs')
                             ->prefixIcon(fn ($state) => round($state, 1) === 100.0 ? 'heroicon-s-check' : 'heroicon-s-x-mark')
                             ->prefixIconColor(fn ($state) => round($state, 1) === 100.0 ? 'success' : 'danger'),
-                        Repeater::make('recipeIngredients')
+                        Repeater::make('recipe')
                             ->addActionLabel('Neue Zutat')
                             ->rule(fn (?Product $record): Closure => static::recipeRule($record))
                             ->live()
                             ->hiddenLabel()
                             ->schema([
                                 Flex::make([
-                                    Select::make('herb_id')
+                                    Select::make('item_id')
                                         ->label('Rohstoff')
                                         ->searchable()
                                         ->required()
-                                        ->options(fn (): array => Herb::query()->orderBy('name')->pluck('name', 'id')->all())
+                                        ->options(fn (): array => Item::query()->rawMaterials()->orderBy('name')->pluck('name', 'id')->all())
                                         ->disableOptionWhen(function ($value, $state, Get $get) {
-                                            return collect($get('../*.herb_id'))
+                                            return collect($get('../*.item_id'))
                                                 ->reject(fn ($id) => $id == $state)
                                                 ->filter()
                                                 ->contains($value);
@@ -157,14 +156,14 @@ class ProductResource extends Resource
     }
 
     /**
-     * The recipe repeater is not bound to herb_product: recipes are written
+     * The recipe repeater is not bound to a relation: recipes are written
      * only through PublishRecipeVersion. A filled recipe must sum to 100 %, and
      * a published recipe cannot be emptied.
      */
     protected static function recipeRule(?Product $record): Closure
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($record): void {
-            $lines = collect($value ?? [])->filter(fn (array $line): bool => filled($line['herb_id'] ?? null));
+            $lines = collect($value ?? [])->filter(fn (array $line): bool => filled($line['item_id'] ?? null));
 
             if ($lines->isEmpty()) {
                 if ($record?->activeRecipeVersion()->exists()) {
@@ -183,29 +182,16 @@ class ProductResource extends Resource
     }
 
     /**
-     * Repeater state for a product's recipe: its active version, or the legacy
-     * herb_product rows for products that were never published.
+     * Repeater state for a product's recipe: the lines of its active version.
      *
-     * @return list<array{herb_id: int, percentage: float}>
+     * @return list<array{item_id: int, percentage: float}>
      */
     public static function recipeFormState(Product $product): array
     {
-        $version = $product->activeRecipeVersion()->with('lines.item.herb')->first();
-
-        if ($version !== null) {
-            return $version->lines
-                ->map(fn (RecipeLine $line): array => [
-                    'herb_id' => $line->item->herb->id,
-                    'percentage' => (float) $line->percentage,
-                ])
-                ->values()
-                ->all();
-        }
-
-        return $product->recipeIngredients
-            ->map(fn (RecipeIngredient $ingredient): array => [
-                'herb_id' => $ingredient->herb_id,
-                'percentage' => (float) $ingredient->percentage,
+        return ($product->activeRecipeVersion()->with('lines')->first()?->lines ?? collect())
+            ->map(fn (RecipeLine $line): array => [
+                'item_id' => $line->item_id,
+                'percentage' => (float) $line->percentage,
             ])
             ->values()
             ->all();
@@ -215,39 +201,38 @@ class ProductResource extends Resource
      * Publish the submitted repeater rows as the product's recipe. An empty
      * recipe is left alone; the form rule stops a published one being emptied.
      *
-     * @param  array<array-key, array{herb_id?: mixed, percentage?: mixed}>  $rows
+     * @param  array<array-key, array{item_id?: mixed, percentage?: mixed}>  $rows
      *
      * @throws ValidationException when the action rejects the recipe
      */
     public static function publishRecipe(Product $product, array $rows): void
     {
-        $rows = collect($rows)->filter(fn (array $row): bool => filled($row['herb_id'] ?? null))->values();
+        $rows = collect($rows)->filter(fn (array $row): bool => filled($row['item_id'] ?? null))->values();
 
         if ($rows->isEmpty()) {
             return;
         }
 
-        $itemIds = Herb::query()->whereKey($rows->pluck('herb_id'))->pluck('item_id', 'id');
         $actor = auth()->user();
 
         try {
             app(PublishRecipeVersion::class)->execute(
                 $product,
                 $rows->map(fn (array $row): RecipeLineInput => new RecipeLineInput(
-                    (int) $itemIds->get($row['herb_id']),
+                    (int) $row['item_id'],
                     $row['percentage'],
                 ))->all(),
                 $actor instanceof User ? $actor : null,
             );
         } catch (DomainException $e) {
-            throw ValidationException::withMessages(['data.recipeIngredients' => $e->getMessage()]);
+            throw ValidationException::withMessages(['data.recipe' => $e->getMessage()]);
         }
     }
 
     public static function updateSum(Get $get, Set $set): void
     {
-        $sum = collect($get('recipeIngredients'))
-            ->filter(fn ($item) => ! empty($item['herb_id']) && ! empty($item['percentage']))
+        $sum = collect($get('recipe'))
+            ->filter(fn ($item) => ! empty($item['item_id']) && ! empty($item['percentage']))
             ->map(fn ($item) => $item['percentage'])
             ->sum();
 
@@ -290,12 +275,15 @@ class ProductResource extends Resource
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
-                SelectFilter::make('herbs')
+                SelectFilter::make('items')
                     ->label('Enthält Rohstoff')
-                    ->relationship('herbs', 'name')
+                    ->options(fn (): array => Item::query()->rawMaterials()->orderBy('name')->pluck('name', 'id')->all())
                     ->searchable()
-                    ->preload()
-                    ->multiple(),
+                    ->multiple()
+                    ->query(fn (EloquentBuilder $query, array $data): EloquentBuilder => $query->when(
+                        filled($data['values'] ?? null),
+                        fn (EloquentBuilder $query) => $query->whereHas('activeRecipeVersion.lines', fn (EloquentBuilder $lines) => $lines->whereIn('item_id', $data['values'])),
+                    )),
 
                 SelectFilter::make('type')
                     ->label('Produktgruppe')

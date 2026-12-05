@@ -18,8 +18,8 @@ class CreateProduct extends CreateRecord
 
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        $this->recipeRows = $data['recipeIngredients'] ?? [];
-        unset($data['recipeIngredients']);
+        $this->recipeRows = $data['recipe'] ?? [];
+        unset($data['recipe']);
 
         return $data;
     }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\Catalog\Models\Item;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -13,9 +14,12 @@ class Supplier extends Model
 
     protected $guarded = [];
 
-    public function herbs(): HasMany
+    /**
+     * The catalog items this supplier delivers by default.
+     */
+    public function items(): HasMany
     {
-        return $this->hasMany(Herb::class);
+        return $this->hasMany(Item::class, 'default_supplier_id');
     }
 
     public function deliveries(): HasMany

@@ -226,10 +226,12 @@ export default function warenwegGraph({ nodes, edges, anchor, currentTargetId = 
             return {
                 supplier: 'LIEFERANT',
                 delivery: 'LIEFERUNG',
-                herb: 'ROHSTOFF',
-                bag: 'GEBINDE',
-                filling: 'ABFÜLLUNG',
+                item: 'ROHSTOFF',
+                container: 'GEBINDE',
+                batch: 'ANSATZ',
+                run: 'ABFÜLLUNG',
                 product: 'PRODUKT',
+                variant: 'VARIANTE',
             }[type] ?? '';
         },
 

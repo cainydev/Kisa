@@ -16,7 +16,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Create a delivery of herb charges from a supplier in one call: the delivery plus all its bags (each herb resolved by name), then automatically resolve and freeze the supplier\'s organic certificate valid on the delivery date. The goods are received into quarantine until the inbound inspection is released. Reports which certificate was attached, or warns if none covers the date. Every herb must already exist.')]
+#[Description('Create a delivery from a supplier in one call: the delivery plus all its containers (Gebinde; each material resolved by name), then automatically resolve and freeze the supplier\'s organic certificate valid on the delivery date. The goods are received into quarantine until the inbound inspection is released. Reports which certificate was attached, or warns if none covers the date. Every material must already exist.')]
 class CreateDeliveryTool extends Tool
 {
     use ResolvesEntities;
@@ -26,20 +26,20 @@ class CreateDeliveryTool extends Tool
         $validated = $request->validate([
             'supplier' => 'required|string',
             'delivered_date' => 'required|date',
-            'bags' => 'required|array|min:1',
-            'bags.*.herb' => 'required|string',
-            'bags.*.charge' => 'required|string|max:255',
-            'bags.*.size_grams' => 'required|numeric|min:1',
-            'bags.*.bio' => 'nullable|boolean',
-            'bags.*.specification' => 'nullable|string|max:255',
-            'bags.*.best_before' => 'nullable|date',
+            'containers' => 'required|array|min:1',
+            'containers.*.item' => 'required|string',
+            'containers.*.charge' => 'required|string|max:255',
+            'containers.*.size_grams' => 'required|numeric|min:1',
+            'containers.*.bio' => 'nullable|boolean',
+            'containers.*.specification' => 'nullable|string|max:255',
+            'containers.*.best_before' => 'nullable|date',
         ], [
             'supplier.required' => 'Provide the supplier (shortname, company, or id).',
             'delivered_date.required' => 'Provide the delivery date (YYYY-MM-DD).',
-            'bags.required' => 'Provide at least one bag with herb, charge and size_grams.',
-            'bags.*.herb.required' => 'Each bag needs a herb name.',
-            'bags.*.charge.required' => 'Each bag needs a charge number.',
-            'bags.*.size_grams.required' => 'Each bag needs a size in grams.',
+            'containers.required' => 'Provide at least one container with item, charge and size_grams.',
+            'containers.*.item.required' => 'Each container needs a material name.',
+            'containers.*.charge.required' => 'Each container needs a lot number.',
+            'containers.*.size_grams.required' => 'Each container needs a size in grams.',
         ]);
 
         $supplier = $this->resolveSupplier($validated['supplier']);
@@ -47,14 +47,14 @@ class CreateDeliveryTool extends Tool
             return Response::error("No supplier found matching \"{$validated['supplier']}\". Use list-suppliers or create-supplier first.");
         }
 
-        // Resolve every herb up-front so we fail before writing anything.
+        // Resolve every material up-front so we fail before writing anything.
         $resolved = [];
-        foreach ($validated['bags'] as $i => $bag) {
-            $herb = $this->resolveHerb($bag['herb']);
-            if ($herb === null) {
-                return Response::error('Bag '.($i + 1).": no herb found matching \"{$bag['herb']}\". Create it with create-herb or check the name.");
+        foreach ($validated['containers'] as $i => $container) {
+            $item = $this->resolveItem($container['item']);
+            if ($item === null) {
+                return Response::error('Container '.($i + 1).": no material found matching \"{$container['item']}\". Create it with create-item or check the name.");
             }
-            $resolved[$i] = $herb;
+            $resolved[$i] = $item;
         }
 
         $actor = $request->user() instanceof User ? $request->user() : null;
@@ -64,14 +64,14 @@ class CreateDeliveryTool extends Tool
                 supplierId: $supplier->id,
                 deliveredDate: Carbon::parse($validated['delivered_date']),
                 bioInspection: ['approved' => false],
-                bags: collect($validated['bags'])
-                    ->map(fn (array $bag, int $i): ReceivedContainerInput => new ReceivedContainerInput(
-                        itemId: $resolved[$i]->item_id,
-                        charge: $bag['charge'],
-                        quantity: $bag['size_grams'],
-                        bio: $bag['bio'] ?? true,
-                        specification: $bag['specification'] ?? '',
-                        bestBefore: isset($bag['best_before']) ? Carbon::parse($bag['best_before']) : null,
+                containers: collect($validated['containers'])
+                    ->map(fn (array $container, int $i): ReceivedContainerInput => new ReceivedContainerInput(
+                        itemId: $resolved[$i]->id,
+                        charge: $container['charge'],
+                        quantity: $container['size_grams'],
+                        bio: $container['bio'] ?? true,
+                        specification: $container['specification'] ?? '',
+                        bestBefore: isset($container['best_before']) ? Carbon::parse($container['best_before']) : null,
                     ))
                     ->all(),
                 recipientUserId: $actor?->id ?? User::query()->orderBy('id')->value('id'),
@@ -84,8 +84,8 @@ class CreateDeliveryTool extends Tool
 
         $certificate = $delivery->certificateSummary();
 
-        $bagList = collect($validated['bags'])
-            ->map(fn (array $b, int $i): string => "  • {$resolved[$i]->name} — Charge {$b['charge']}, ".Number::kilos($b['size_grams']))
+        $containerList = collect($validated['containers'])
+            ->map(fn (array $c, int $i): string => "  • {$resolved[$i]->name} — Charge {$c['charge']}, ".Number::kilos($c['size_grams']))
             ->implode("\n");
 
         $certLine = $certificate !== null
@@ -95,7 +95,7 @@ class CreateDeliveryTool extends Tool
 
         return Response::text(
             "Created delivery #{$delivery->id} from {$supplier->shortname} on {$delivery->delivered_date->format('d.m.Y')} "
-            .'with '.count($validated['bags'])." Gebinde:\n{$bagList}\n\n{$certLine}"
+            .'with '.count($validated['containers'])." Gebinde:\n{$containerList}\n\n{$certLine}"
         );
     }
 
@@ -107,8 +107,8 @@ class CreateDeliveryTool extends Tool
         return [
             'supplier' => $schema->string()->description('Supplier shortname, company, or id.')->required(),
             'delivered_date' => $schema->string()->description('Delivery date (YYYY-MM-DD). The certificate valid on this date is frozen onto the delivery.')->required(),
-            'bags' => $schema->array()
-                ->description('The herb charges delivered. Each item: {herb (name/id), charge (string), size_grams (number), bio (bool, default true), specification (optional), best_before (YYYY-MM-DD, optional)}.')
+            'containers' => $schema->array()
+                ->description('The containers delivered. Each: {item (material name/id), charge (lot number), size_grams (number), bio (bool, default true), specification (optional), best_before (YYYY-MM-DD, optional)}.')
                 ->required(),
         ];
     }

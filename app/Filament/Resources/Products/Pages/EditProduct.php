@@ -30,15 +30,15 @@ class EditProduct extends EditRecord
 
     protected function mutateFormDataBeforeFill(array $data): array
     {
-        $data['recipeIngredients'] = ProductResource::recipeFormState($this->record);
+        $data['recipe'] = ProductResource::recipeFormState($this->record);
 
         return $data;
     }
 
     protected function mutateFormDataBeforeSave(array $data): array
     {
-        $this->recipeRows = $data['recipeIngredients'] ?? [];
-        unset($data['recipeIngredients']);
+        $this->recipeRows = $data['recipe'] ?? [];
+        unset($data['recipe']);
 
         return $data;
     }

@@ -3,7 +3,6 @@
 namespace App\Domain\Stock\Models;
 
 use App\Domain\Catalog\Models\Item;
-use App\Models\Bag;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
@@ -38,9 +37,9 @@ class StockBalance extends Model
      * unique and sorts the same on MariaDB and SQLite, which both treat NULLs
      * in a composite unique index as distinct.
      */
-    public static function makeKey(int $locationId, int $itemId, ?int $lotId, ?int $bagId): string
+    public static function makeKey(int $locationId, int $itemId, ?int $lotId, ?int $containerId): string
     {
-        return "{$locationId}:{$itemId}:".($lotId ?? 0).':'.($bagId ?? 0);
+        return "{$locationId}:{$itemId}:".($lotId ?? 0).':'.($containerId ?? 0);
     }
 
     public function location(): BelongsTo
@@ -58,8 +57,8 @@ class StockBalance extends Model
         return $this->belongsTo(Lot::class);
     }
 
-    public function bag(): BelongsTo
+    public function container(): BelongsTo
     {
-        return $this->belongsTo(Bag::class)->withTrashed();
+        return $this->belongsTo(StockContainer::class);
     }
 }

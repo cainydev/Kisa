@@ -54,7 +54,7 @@ class ProcessBillbeeOutboxEntry implements ShouldQueue
             return;
         }
 
-        $output = BatchOutput::with(['variant', 'batch', 'legacyPosition'])->find($entry->payload['batch_output_id'] ?? null);
+        $output = BatchOutput::with(['variant', 'batch'])->find($entry->payload['batch_output_id'] ?? null);
         $problem = $this->preconditionProblem($output);
 
         if ($problem !== null) {
@@ -160,7 +160,6 @@ class ProcessBillbeeOutboxEntry implements ShouldQueue
             );
 
             $output->update(['uploaded_to_external' => true]);
-            $output->legacyPosition?->updateQuietly(['uploaded' => true]);
 
             $entry->update([
                 'status' => OutboxStatus::Succeeded,

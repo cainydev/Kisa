@@ -3,7 +3,6 @@
 namespace App\Domain\Stock\Models;
 
 use App\Domain\Catalog\Models\Item;
-use App\Models\Bag;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
@@ -58,8 +57,8 @@ class StockLedgerEntry extends Model
         return $this->belongsTo(Lot::class);
     }
 
-    public function bag(): BelongsTo
+    public function container(): BelongsTo
     {
-        return $this->belongsTo(Bag::class)->withTrashed();
+        return $this->belongsTo(StockContainer::class);
     }
 }

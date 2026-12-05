@@ -1,5 +1,7 @@
 <?php
 
+use App\Domain\Catalog\Actions\PublishRecipeVersion;
+use App\Domain\Catalog\DTOs\RecipeLineInput;
 use App\Domain\Production\Actions\CreateProductionBatch;
 use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Domain\Production\Enums\BatchStatus;
@@ -9,7 +11,6 @@ use App\Models\Variant;
 use App\Services\Production\ProductionPlan;
 use App\Services\Production\ProductionPlanner;
 use App\Services\Stats\OpenOrderReservations;
-use App\Support\Stats\VariantStats;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -92,8 +93,7 @@ describe('planning with work in progress', function () {
 
     it('lets units in progress count towards the sales buffer of small sizes', function () {
         // 0.5 units/day → 30 units projected over two months.
-        $this->small->stats = new VariantStats(averageDailySales: 0.5);
-        $this->small->saveQuietly();
+        forecastFor($this->small->item_id, 0.5);
         soldOut($this->small, -15);
         unitsInBatch($this->small, 10, BatchStatus::Draft);
 
@@ -102,8 +102,7 @@ describe('planning with work in progress', function () {
     });
 
     it('plans as before when nothing is in progress', function () {
-        $this->small->stats = new VariantStats(averageDailySales: 0.5);
-        $this->small->saveQuietly();
+        forecastFor($this->small->item_id, 0.5);
         soldOut($this->small, -3);
 
         expect(plannedUnits())->toBe([$this->small->id => 30]);
@@ -113,7 +112,7 @@ describe('planning with work in progress', function () {
 describe('reservations with work in progress', function () {
     function reservedGrams(): float
     {
-        return app(OpenOrderReservations::class)->perHerb()->get(test()->material->id)?->grams ?? 0.0;
+        return app(OpenOrderReservations::class)->perItem()->get(test()->material->id)?->grams ?? 0.0;
     }
 
     it('reserves the materials of every sold unit when nothing is produced yet', function () {
@@ -141,17 +140,17 @@ describe('reservations with work in progress', function () {
         soldOut($this->small, -4);
         unitsInBatch($this->small, 4, BatchStatus::Posted);
 
-        expect(app(OpenOrderReservations::class)->perHerb())->toBeEmpty();
+        expect(app(OpenOrderReservations::class)->perItem())->toBeEmpty();
     });
 
-    it('uses the published recipe over the legacy one', function () {
+    it('reserves by the recipe version in force', function () {
         $other = materialNamed('Material B');
-        $this->product->herbs()->sync([$other->id => ['percentage' => 100]]);
+        app(PublishRecipeVersion::class)->execute($this->product, [new RecipeLineInput($other->id, 100)]);
         soldOut($this->small, -2);
 
-        $reservations = app(OpenOrderReservations::class)->perHerb();
+        $reservations = app(OpenOrderReservations::class)->perItem();
 
-        expect($reservations->get($this->material->id)->grams)->toBe(200.0)
-            ->and($reservations->has($other->id))->toBeFalse();
+        expect($reservations->get($other->id)->grams)->toBe(200.0)
+            ->and($reservations->has($this->material->id))->toBeFalse();
     });
 });

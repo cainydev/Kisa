@@ -9,14 +9,12 @@ use App\Domain\Catalog\Models\RecipeVersion;
 use App\Models\Product;
 use App\Models\User;
 use DomainException;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
  * The single write path for product recipes. Publishing supersedes the active
  * version with a new immutable one; publishing the recipe that is already
- * active is a no-op. During the transition the legacy herb_product pivot is
- * dual-written so every existing reader sees the same recipe.
+ * active is a no-op.
  */
 class PublishRecipeVersion
 {
@@ -35,7 +33,7 @@ class PublishRecipeVersion
         return DB::transaction(function () use ($product, $lines, $actor, $note): RecipeVersion {
             $locked = Product::query()->whereKey($product->id)->lockForUpdate()->firstOrFail();
 
-            $ingredients = $this->ingredientItems($lines);
+            $this->assertRawMaterials($lines);
             $shares = $this->validatedShares($lines);
 
             $current = $locked->recipeVersions()
@@ -45,9 +43,6 @@ class PublishRecipeVersion
                 ->first();
 
             if ($current !== null && $this->sharesOf($current) === $shares) {
-                $this->syncLegacyPivot($locked, $shares, $ingredients);
-                $product->unsetRelation('herbs')->unsetRelation('recipeIngredients');
-
                 return $current;
             }
 
@@ -65,8 +60,7 @@ class PublishRecipeVersion
                 $version->lines()->create(['item_id' => $itemId, 'percentage' => $percentage]);
             }
 
-            $this->syncLegacyPivot($locked, $shares, $ingredients);
-            $product->unsetRelation('herbs')->unsetRelation('recipeIngredients');
+            $product->unsetRelation('activeRecipeVersion')->unsetRelation('recipeVersions');
 
             return $version->load('lines');
         });
@@ -106,20 +100,18 @@ class PublishRecipeVersion
     }
 
     /**
-     * Load the referenced items, keyed by id, and make sure each one is a raw
-     * material that can be mirrored into the legacy pivot.
+     * Make sure every referenced item exists and is a raw material.
      *
      * @param  list<RecipeLineInput>  $lines
-     * @return Collection<int, Item>
      */
-    private function ingredientItems(array $lines): Collection
+    private function assertRawMaterials(array $lines): void
     {
         if ($lines === []) {
             throw new DomainException('A recipe needs at least one ingredient.');
         }
 
         $ids = array_map(fn (RecipeLineInput $line): int => $line->itemId, $lines);
-        $items = Item::query()->with('herb')->whereKey($ids)->get()->keyBy('id');
+        $items = Item::query()->whereKey($ids)->get()->keyBy('id');
 
         foreach (array_unique($ids) as $id) {
             $item = $items->get($id);
@@ -128,12 +120,10 @@ class PublishRecipeVersion
                 throw new DomainException("Recipe item #{$id} does not exist.");
             }
 
-            if ($item->type !== ItemType::RawMaterial || $item->herb === null) {
+            if ($item->type !== ItemType::RawMaterial) {
                 throw new DomainException("Item #{$id} is not a raw material and cannot be a recipe ingredient.");
             }
         }
-
-        return $items;
     }
 
     /**
@@ -148,20 +138,5 @@ class PublishRecipeVersion
         ksort($shares);
 
         return $shares;
-    }
-
-    /**
-     * @param  array<int, float>  $shares
-     * @param  Collection<int, Item>  $ingredients
-     */
-    private function syncLegacyPivot(Product $product, array $shares, Collection $ingredients): void
-    {
-        $pivot = [];
-
-        foreach ($shares as $itemId => $percentage) {
-            $pivot[$ingredients->get($itemId)->herb->id] = ['percentage' => $percentage];
-        }
-
-        $product->herbs()->sync($pivot);
     }
 }

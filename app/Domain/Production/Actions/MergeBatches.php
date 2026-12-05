@@ -5,7 +5,6 @@ namespace App\Domain\Production\Actions;
 use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Production\Models\ProductionBatch;
-use App\Domain\Production\Services\LegacyBottlingBridge;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -15,8 +14,6 @@ use Illuminate\Support\Facades\DB;
  */
 class MergeBatches
 {
-    public function __construct(private LegacyBottlingBridge $bridge) {}
-
     public function execute(ProductionBatch $target, ProductionBatch $source): ProductionBatch
     {
         if ($target->id === $source->id) {
@@ -48,11 +45,7 @@ class MergeBatches
                 }
 
                 $match->update(['quantity' => $match->quantity + $output->quantity]);
-                $this->bridge->syncQuantity($match);
-
-                $positionId = $output->legacy_bottle_position_id;
                 $output->delete();
-                $this->bridge->deletePosition($positionId);
             }
 
             $source->allocations()->get()->each->delete();

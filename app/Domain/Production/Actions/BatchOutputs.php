@@ -5,7 +5,6 @@ namespace App\Domain\Production\Actions;
 use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Production\Models\ProductionBatch;
-use App\Domain\Production\Services\LegacyBottlingBridge;
 use App\Domain\Stock\Support\Thousandths;
 use App\Models\Product;
 use App\Models\Variant;
@@ -42,14 +41,11 @@ final class BatchOutputs
         return $variants;
     }
 
-    public static function add(ProductionBatch $batch, Variant $variant, int $quantity, LegacyBottlingBridge $bridge): BatchOutput
+    public static function add(ProductionBatch $batch, Variant $variant, int $quantity): BatchOutput
     {
-        $position = $bridge->createPosition($batch->bottle, $variant, $quantity);
-
         return $batch->outputs()->create([
             'item_id' => $variant->item_id,
             'variant_id' => $variant->id,
-            'legacy_bottle_position_id' => $position->id,
             'quantity' => $quantity,
             'unit_fill_weight' => Thousandths::format(Thousandths::parse((int) $variant->size)),
         ]);

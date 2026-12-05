@@ -4,7 +4,6 @@ namespace App\Domain\Stock\Models;
 
 use App\Domain\Catalog\Models\Item;
 use App\Domain\Stock\Enums\LotStatus;
-use App\Models\Bag;
 use App\Models\Supplier;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -94,9 +93,9 @@ class Lot extends Model
      * Every container of this lot, discarded ones included: a physical container
      * never drops out of a lot's traceability.
      */
-    public function bags(): HasMany
+    public function containers(): HasMany
     {
-        return $this->hasMany(Bag::class)->withTrashed();
+        return $this->hasMany(StockContainer::class);
     }
 
     /**

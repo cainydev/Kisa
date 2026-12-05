@@ -2,66 +2,37 @@
 
 namespace App\Console\Commands;
 
-use App\Services\HerbStatisticsService;
-use App\Services\VariantStatisticsService;
+use App\Domain\Reporting\Services\ItemForecastService;
+use App\Domain\Reporting\Services\VariantForecastService;
 use Illuminate\Console\Command;
 
+/**
+ * Nightly rebuild of the usage and sales forecasts in item_forecasts.
+ */
 class GenerateStats extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'stats:generate {entity?}';
+    protected $signature = 'stats:generate {entity? : materials or variants; both when omitted}';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Generate statistics for a given entity';
+    protected $description = 'Regenerate the item forecasts (raw-material usage and finished-good sales)';
 
-    /**
-     * Execute the console command.
-     */
-    public function handle(): void
+    public function handle(ItemForecastService $materials, VariantForecastService $variants): int
     {
         $entity = $this->argument('entity');
 
-        if ($entity && str($entity)->isNotEmpty()) {
-            switch ($entity) {
-                case 'herb':
-                case 'herbs':
-                    $this->info('Generating Herb statistics...');
-                    HerbStatisticsService::generateAll();
-                    $this->info('Done.');
-                    break;
+        if (! in_array($entity, [null, 'materials', 'variants'], true)) {
+            $this->error("Unknown entity: {$entity}. Use materials or variants.");
 
-                case 'variant':
-                case 'variants':
-                    $this->info('Generating Variant statistics...');
-                    VariantStatisticsService::generateAll();
-                    $this->info('Done.');
-                    break;
-
-                default:
-                    $this->error('Unknown entity: ' . $entity);
-            }
-        } else {
-            $this->info("No entity specified, generating all statistics...");
-            $this->newLine();
-
-            $this->components->task('Generating Herb Statistics', function () {
-                HerbStatisticsService::generateAll();
-            });
-
-            $this->components->task('Generating Variant Statistics', function () {
-                VariantStatisticsService::generateAll();
-            });
-
-            $this->newLine();
-            $this->info('All statistics generated successfully.');
+            return self::FAILURE;
         }
+
+        if ($entity !== 'variants') {
+            $this->components->task('Raw-material forecasts', fn () => $materials->generate());
+        }
+
+        if ($entity !== 'materials') {
+            $this->components->task('Finished-good forecasts', fn () => $variants->generate());
+        }
+
+        return self::SUCCESS;
     }
 }

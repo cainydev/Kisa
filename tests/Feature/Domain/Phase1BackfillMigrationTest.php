@@ -1,12 +1,10 @@
 <?php
 
 use App\Domain\Stock\Models\Lot;
-use App\Models\Bag;
 use App\Models\Delivery;
 use App\Models\Product;
 use App\Models\ProductType;
 use App\Models\Supplier;
-use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -15,49 +13,44 @@ use Illuminate\Support\Facades\Schema;
 /**
  * The Phase 1 migrations, oldest first.
  *
- * @return list<Migration>
+ * @return list<string>
  */
 function phaseOneMigrations(): array
 {
-    return array_map(
-        fn (string $name): Migration => require database_path("migrations/{$name}.php"),
-        [
-            '2026_12_04_184309_create_items_table',
-            '2026_12_04_184310_create_recipe_versions_table',
-            '2026_12_04_184311_create_lots_table',
-            '2026_12_04_184312_create_number_sequences_table',
-        ],
-    );
+    return [
+        '2026_12_04_184309_create_items_table',
+        '2026_12_04_184310_create_recipe_versions_table',
+        '2026_12_04_184311_create_lots_table',
+        '2026_12_04_184312_create_number_sequences_table',
+    ];
 }
 
+/**
+ * Back to the schema before Phase 1: every later migration is rolled back too.
+ */
 function rollBackPhaseOne(): void
 {
-    foreach (array_reverse(phaseOneMigrations()) as $migration) {
-        $migration->down();
+    rollBackMigrationsFrom(phaseOneMigrations()[0]);
+}
+
+/**
+ * Undo just the Phase 1 migrations, after migratePhaseOne().
+ */
+function rollBackOnlyPhaseOne(): void
+{
+    foreach (array_reverse(phaseOneMigrations()) as $name) {
+        (require database_path("migrations/{$name}.php"))->down();
     }
 }
 
 function migratePhaseOne(): void
 {
-    foreach (phaseOneMigrations() as $migration) {
-        $migration->up();
+    foreach (phaseOneMigrations() as $name) {
+        (require database_path("migrations/{$name}.php"))->up();
     }
 }
 
-/**
- * Insert a row the way pre-Phase-1 code left it, bypassing model hooks that
- * expect the new columns.
- *
- * @param  array<string, mixed>  $attributes
- */
-function legacyRow(string $table, array $attributes): int
-{
-    $now = now();
-
-    return DB::table($table)->insertGetId([...$attributes, 'created_at' => $now, 'updated_at' => $now]);
-}
-
-function legacyHerb(string $name, int $supplierId): int
+function legacyCatalogRow(string $name, int $supplierId): int
 {
     return legacyRow('herbs', ['name' => $name, 'fullname' => $name, 'supplier_id' => $supplierId]);
 }
@@ -65,10 +58,10 @@ function legacyHerb(string $name, int $supplierId): int
 /**
  * @param  array<string, mixed>  $attributes
  */
-function legacyBag(int $herbId, string $charge, ?int $deliveryId, array $attributes = []): int
+function legacyBag(int $catalogRowId, string $charge, ?int $deliveryId, array $attributes = []): int
 {
     return legacyRow('bags', [
-        'herb_id' => $herbId,
+        'herb_id' => $catalogRowId,
         'charge' => $charge,
         'delivery_id' => $deliveryId,
         'bio' => true,
@@ -99,7 +92,7 @@ beforeEach(function () {
     // SQLite rebuilds a table for ->change() and drops the old one. Laravel
     // switches foreign keys off around that, but SQLite ignores the switch
     // inside a transaction, so the RefreshDatabase transaction would let
-    // herb_product rows cascade away. Migrate a private :memory: database
+    // legacy recipe rows cascade away. Migrate a private :memory: database
     // without a wrapping transaction instead, as a real `migrate` does.
     config(['database.connections.phase_one' => [
         ...config('database.connections.sqlite'),
@@ -115,8 +108,8 @@ beforeEach(function () {
     $this->alpha = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
     $this->other = Supplier::factory()->create(['shortname' => 'Beta Supply']);
 
-    $this->materialA = legacyHerb('Material A', $this->alpha->id);
-    $this->materialB = legacyHerb('Material B', $this->alpha->id);
+    $this->materialA = legacyCatalogRow('Material A', $this->alpha->id);
+    $this->materialB = legacyCatalogRow('Material B', $this->alpha->id);
 
     $approved = legacyDelivery($this->alpha, approved: true);
     $laterApproved = legacyDelivery($this->alpha, approved: true);
@@ -169,13 +162,13 @@ afterEach(function () {
 });
 
 describe('items backfill', function () {
-    it('gives every herb and variant its own item', function () {
+    it('gives every legacy material and variant its own item', function () {
         migratePhaseOne();
 
-        $herbItems = DB::table('herbs')->join('items', 'items.id', '=', 'herbs.item_id')->pluck('items.type', 'herbs.id');
+        $materialItems = DB::table('herbs')->join('items', 'items.id', '=', 'herbs.item_id')->pluck('items.type', 'herbs.id');
         $variantItem = DB::table('items')->where('id', DB::table('variants')->where('id', $this->variant)->value('item_id'))->first();
 
-        expect($herbItems->all())->toBe([$this->materialA => 'raw_material', $this->materialB => 'raw_material'])
+        expect($materialItems->all())->toBe([$this->materialA => 'raw_material', $this->materialB => 'raw_material'])
             ->and($variantItem->type)->toBe('finished_good')
             ->and($variantItem->base_unit)->toBe('piece')
             ->and($variantItem->stock_source)->toBe('external')
@@ -200,11 +193,11 @@ describe('recipe backfill', function () {
             ->and($version->valid_from->toDateTimeString())->toBe('2024-03-01 08:00:00')
             ->and($version->note)->toBe('Initial backfill from herb_product')
             ->and($version->created_by)->toBeNull()
-            ->and($version->lines->mapWithKeys(fn ($line) => [$line->item->herb->name => $line->percentage])->all())
+            ->and($version->lines->mapWithKeys(fn ($line) => [DB::table('herbs')->where('item_id', $line->item_id)->value('name') => $line->percentage])->all())
             ->toBe(['Material A' => '60.000', 'Material B' => '40.000']);
     });
 
-    it('merges a herb listed twice into one line with the summed share', function () {
+    it('merges a material listed twice into one line with the summed share', function () {
         migratePhaseOne();
 
         $lines = Product::find($this->doubled->id)->activeRecipeVersion->lines;
@@ -239,17 +232,17 @@ describe('lots backfill', function () {
     it('groups one supplier charge across deliveries and keeps each container MHD', function () {
         migratePhaseOne();
 
-        $first = Bag::withTrashed()->find($this->bags['materialA 57989']);
-        $discarded = Bag::withTrashed()->find($this->bags['materialA 57989 again, discarded']);
+        $first = DB::table('bags')->find($this->bags['materialA 57989']);
+        $discarded = DB::table('bags')->find($this->bags['materialA 57989 again, discarded']);
 
         expect($discarded->lot_id)->toBe($first->lot_id)
-            ->and($first->lot->supplier_lot_number)->toBe('57989')
-            ->and($first->lot->bags)->toHaveCount(2)
-            ->and($first->bestbefore->toDateString())->toBe('2027-03-31')
-            ->and($discarded->bestbefore->toDateString())->toBe('2027-06-30');
+            ->and(Lot::find($first->lot_id)->supplier_lot_number)->toBe('57989')
+            ->and(DB::table('bags')->where('lot_id', $first->lot_id)->count())->toBe(2)
+            ->and(substr($first->bestbefore, 0, 10))->toBe('2027-03-31')
+            ->and(substr($discarded->bestbefore, 0, 10))->toBe('2027-06-30');
     });
 
-    it('separates a shared charge by herb and by supplier', function () {
+    it('separates a shared charge by material and by supplier', function () {
         migratePhaseOne();
 
         expect(lotOf($this->bags['materialB 57989']))->not->toBe(lotOf($this->bags['materialA 57989']))
@@ -272,7 +265,7 @@ describe('lots backfill', function () {
             ->and(Lot::find(lotOf($this->bags['materialA 57989']))->status->value)->toBe('unrestricted');
     });
 
-    it('takes the herb supplier and bio flag for a loose conventional bag', function () {
+    it('takes the catalog supplier and bio flag for a loose conventional container', function () {
         migratePhaseOne();
 
         $lot = Lot::find(lotOf($this->bags['materialA loose conventional']));
@@ -281,8 +274,8 @@ describe('lots backfill', function () {
             ->and($lot->is_organic)->toBeFalse();
     });
 
-    it('uses the delivery supplier when the herb points at a missing supplier', function () {
-        $orphan = legacyHerb('Waise', 999999);
+    it('uses the delivery supplier when the catalog row points at a missing supplier', function () {
+        $orphan = legacyCatalogRow('Waise', 999999);
         $bag = legacyBag($orphan, 'W-1', legacyDelivery($this->other, approved: true));
 
         migratePhaseOne();
@@ -291,7 +284,7 @@ describe('lots backfill', function () {
     });
 
     it('stops with the offending bags when no supplier can be resolved', function () {
-        $orphan = legacyHerb('Waise', 999999);
+        $orphan = legacyCatalogRow('Waise', 999999);
         $bag = legacyBag($orphan, 'W-1', null);
 
         expect(fn () => migratePhaseOne())
@@ -304,7 +297,7 @@ describe('round trip', function () {
         migratePhaseOne();
         $lotsBefore = DB::table('lots')->orderBy('id')->get(['item_id', 'supplier_id', 'supplier_lot_number', 'status']);
 
-        rollBackPhaseOne();
+        rollBackOnlyPhaseOne();
 
         expect(Schema::hasTable('items'))->toBeFalse()
             ->and(Schema::hasTable('lots'))->toBeFalse()

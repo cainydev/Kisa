@@ -37,6 +37,11 @@ class ProductionBatch extends Model
 
     protected static function booted(): void
     {
+        $describeRun = fn (self $batch) => Bottle::query()->find($batch->bottle_id)?->refreshDescription();
+
+        static::created($describeRun);
+        static::deleted($describeRun);
+
         static::deleting(function (self $batch): void {
             if ($batch->status->isFinalized()) {
                 throw new LogicException('A posted or reversed production batch cannot be deleted.');

@@ -3,11 +3,12 @@
 namespace App\Domain\Stock\Actions;
 
 use App\Domain\Stock\Enums\ActorSource;
+use App\Domain\Stock\Enums\ContainerStatus;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
-use App\Models\Bag;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -36,7 +37,7 @@ class CloseEmptyContainer
      * @throws DomainException when the reason cannot close a container
      */
     public function execute(
-        Bag $bag,
+        StockContainer $container,
         StockMovementReason $reason = StockMovementReason::Discard,
         ?CarbonInterface $occurredAt = null,
         ?User $actor = null,
@@ -47,29 +48,28 @@ class CloseEmptyContainer
             throw new DomainException("\"{$reason->value}\" ist kein Grund, ein Gebinde zu schließen.");
         }
 
-        return DB::transaction(function () use ($bag, $reason, $occurredAt, $actor, $actorSource, $note): ?StockDocument {
-            $bag = Bag::withTrashed()->with('lot')->lockForUpdate()->findOrFail($bag->id);
+        return DB::transaction(function () use ($container, $reason, $occurredAt, $actor, $actorSource, $note): ?StockDocument {
+            $container = StockContainer::query()->with('lot')->lockForUpdate()->findOrFail($container->id);
 
-            if ($bag->trashed()) {
+            if (! $container->isOpen()) {
                 return null;
             }
 
             $document = $this->moveBalances->execute(
-                balances: MoveBalances::positiveAt(LocationCode::Warehouse, ['bag_id' => $bag->id])
-                    ->concat(MoveBalances::positiveAt(LocationCode::Quarantine, ['bag_id' => $bag->id])),
+                balances: MoveBalances::positiveAt(LocationCode::Warehouse, ['container_id' => $container->id])
+                    ->concat(MoveBalances::positiveAt(LocationCode::Quarantine, ['container_id' => $container->id])),
                 to: LocationCode::Scrap,
                 type: StockDocumentType::Loss,
                 reason: $reason,
                 occurredAt: $occurredAt,
-                referenceType: $bag->getMorphClass(),
-                referenceId: $bag->id,
+                referenceType: $container->getMorphClass(),
+                referenceId: $container->id,
                 actor: $actor,
                 actorSource: $actorSource,
                 note: $note,
             );
 
-            // Legacy readers still read trashed and deleted_at.
-            $bag->discard();
+            $container->update(['status' => $document !== null ? ContainerStatus::Closed : ContainerStatus::Empty]);
 
             return $document;
         });

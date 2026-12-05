@@ -14,7 +14,6 @@ use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Domain\Production\Models\BatchOutput;
 use App\Filament\Resources\Bottles\Pages\Recipes;
 use App\Jobs\ProcessBillbeeOutboxEntry;
-use App\Models\BottlePosition;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Testing\TestAction;
 use Illuminate\Support\Facades\Queue;
@@ -39,7 +38,7 @@ function postedOutput(): BatchOutput
 {
     $batch = app(CreateProductionBatch::class)->execute(test()->run, test()->product, [new BatchOutputInput(test()->variant->id, 3)]);
     app(ConfirmBatch::class)->execute($batch);
-    app(AllocateContainersToBatch::class)->execute($batch, test()->material->item_id, [new AllocationInput(test()->container->id, 300)]);
+    app(AllocateContainersToBatch::class)->execute($batch, test()->material->id, [new AllocationInput(test()->container->id, 300)]);
 
     return app(PostProductionBatch::class)->execute($batch)->outputs->sole();
 }
@@ -150,7 +149,6 @@ describe('delivering a stock push', function () {
             ->and($variant->billbee_id)->toEqual(7001)
             ->and($variant->stock_synced_at->toDateTimeString())->toBe('2026-12-05 10:00:00')
             ->and($output->fresh()->uploaded_to_external)->toBeTrue()
-            ->and((bool) BottlePosition::find($output->legacy_bottle_position_id)->uploaded)->toBeTrue()
             ->and($entry->fresh()->status)->toBe(OutboxStatus::Succeeded)
             ->and($entry->fresh()->attempts)->toBe(1)
             ->and($entry->fresh()->processed_at)->not->toBeNull();
@@ -202,8 +200,7 @@ describe('delivering a stock push', function () {
         app(ResolveBillbeeOutboxEntry::class)->markSucceeded($entry);
 
         expect($entry->fresh()->status)->toBe(OutboxStatus::Succeeded)
-            ->and($output->fresh()->uploaded_to_external)->toBeTrue()
-            ->and((bool) BottlePosition::find($output->legacy_bottle_position_id)->uploaded)->toBeTrue();
+            ->and($output->fresh()->uploaded_to_external)->toBeTrue();
     });
 
     it('can be sent again after review', function () {

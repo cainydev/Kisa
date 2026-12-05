@@ -5,7 +5,6 @@ namespace App\Domain\Production\Actions;
 use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\ProductionBatch;
-use App\Domain\Production\Services\LegacyBottlingBridge;
 use App\Models\Bottle;
 use App\Models\Product;
 use DomainException;
@@ -16,8 +15,6 @@ use Illuminate\Support\Facades\DB;
  */
 class CreateProductionBatch
 {
-    public function __construct(private LegacyBottlingBridge $bridge) {}
-
     /**
      * @param  list<BatchOutputInput>  $outputs
      *
@@ -37,7 +34,7 @@ class CreateProductionBatch
             ]);
 
             foreach ($outputs as $input) {
-                BatchOutputs::add($batch, $variants->get($input->variantId), $input->quantity, $this->bridge);
+                BatchOutputs::add($batch, $variants->get($input->variantId), $input->quantity);
             }
 
             return $batch->load(['outputs.variant', 'recipeVersion.lines']);

@@ -2,7 +2,6 @@
 
 namespace App\Filament\Resources\Bottles\Pages;
 
-use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\ProductionBatch;
 use App\Filament\Resources\Bottles\BottleResource;
 use App\Models\Bottle;
@@ -35,11 +34,8 @@ class EditBottle extends EditRecord
         return [
             $this->getSaveFormAction()->formId('form'),
             $this->getCancelFormAction()->formId('form'),
-            // A run with booked batches is audit history; draft batches go with the run.
+            // Governed by the BottlePolicy: only runs whose batches are all drafts or cancelled.
             DeleteAction::make()
-                ->hidden(fn (Bottle $record): bool => $record->batches()
-                    ->whereIn('status', [BatchStatus::Posted->value, BatchStatus::Reversed->value])
-                    ->exists())
                 ->using(function (Bottle $record): bool {
                     $record->batches()->get()->each(function (ProductionBatch $batch): void {
                         $batch->allocations()->get()->each->delete();

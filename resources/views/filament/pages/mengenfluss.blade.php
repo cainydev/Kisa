@@ -21,17 +21,19 @@
     </div>
 
     {{-- KPI tiles --}}
-    <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+    <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
         @foreach ([
-            ['Rohstoffe', number_format($totals['herbs'], 0, ',', '.'), 'heroicon-o-cube-transparent'],
-            ['Eingang', $this->kg($totals['delivered']), 'carbon-delivery'],
-            ['Verbrauch', $this->kg($totals['used']), 'heroicon-o-inbox'],
-            ['Verlust', $this->kg($totals['trashed']), 'heroicon-o-trash'],
-            ['Bestand', $this->kg($totals['stock']), 'heroicon-o-archive-box'],
+            ['Rohstoffe', number_format($totals['items'], 0, ',', '.'), 'heroicon-o-cube-transparent'],
+            ['Anfangsbestand', $this->kg($totals['opening']), 'heroicon-o-archive-box-arrow-down'],
+            ['Zugänge', $this->kg($totals['receipts']), 'carbon-delivery'],
+            ['Verbrauch', $this->kg($totals['consumption']), 'heroicon-o-inbox'],
+            ['Verluste', $this->kg($totals['losses']), 'heroicon-o-trash'],
+            ['Korrekturen', ($totals['adjustments'] > 0 ? '+' : ($totals['adjustments'] < 0 ? '−' : '')).$this->kg(abs($totals['adjustments'])), 'heroicon-o-adjustments-horizontal'],
+            ['Endbestand', $this->kg($totals['closing']), 'heroicon-o-archive-box'],
         ] as [$label, $value, $icon])
             <div class="rounded-xl bg-gray-50 p-4 dark:bg-white/5">
                 <div class="flex items-center justify-between">
-                    <div class="text-2xl font-bold text-gray-950 dark:text-white">{{ $value }}</div>
+                    <div class="text-xl font-bold tabular-nums text-gray-950 dark:text-white">{{ $value }}</div>
                     <x-filament::icon :icon="$icon" class="h-5 w-5 text-gray-400 dark:text-gray-500" />
                 </div>
                 <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">{{ $label }}</div>
@@ -53,7 +55,7 @@
                     {{ $totals['implausible'] }} {{ $totals['implausible'] === 1 ? 'Rohstoff' : 'Rohstoffe' }} mit Mengendifferenz
                 </div>
                 <div class="text-sm text-danger-600/80 dark:text-danger-400/70">
-                    Hier wurde mehr verbraucht/verworfen als im Zeitraum eingegangen ist.
+                    Verbrauch und Verluste übersteigen Anfangsbestand und Zugänge, oder Bestand entstand nur durch Korrekturen.
                     {{ $this->onlyIssues ? 'Klicken, um wieder alle anzuzeigen.' : 'Klicken, um nur diese anzuzeigen.' }}
                 </div>
             </div>
@@ -62,7 +64,7 @@
     @else
         <div class="flex items-center gap-2 rounded-xl bg-success-50 p-4 text-sm font-medium text-success-700 dark:bg-success-500/10 dark:text-success-400">
             <x-filament::icon icon="heroicon-m-check-circle" class="h-5 w-5" />
-            Alle Rohstoffe sind mengenmäßig plausibel — kein Verbrauch übersteigt den Eingang.
+            Alle Rohstoffe sind mengenmäßig plausibel — Anfangsbestand + Zugänge − Verbrauch − Verluste ± Korrekturen = Endbestand.
         </div>
     @endif
 

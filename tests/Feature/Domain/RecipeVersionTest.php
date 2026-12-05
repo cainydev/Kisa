@@ -9,7 +9,6 @@ use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Mcp\Servers\KisServer;
 use App\Mcp\Tools\SetProductRecipeTool;
-use App\Models\Herb;
 use App\Models\Product;
 use App\Models\ProductType;
 use Carbon\CarbonImmutable;
@@ -27,14 +26,14 @@ beforeEach(function () {
 });
 
 /**
- * Recipe lines from herb => percentage pairs.
+ * Recipe lines from material => percentage pairs.
  *
- * @param  array<int, array{0: Herb, 1: float|string}>  $shares
+ * @param  array<int, array{0: Item, 1: float|string}>  $shares
  * @return list<RecipeLineInput>
  */
 function recipeOf(array $shares): array
 {
-    return array_map(fn (array $share): RecipeLineInput => new RecipeLineInput($share[0]->item_id, $share[1]), $shares);
+    return array_map(fn (array $share): RecipeLineInput => new RecipeLineInput($share[0]->id, $share[1]), $shares);
 }
 
 function publishRecipe(Product $product, array $shares, ...$options): RecipeVersion
@@ -43,14 +42,15 @@ function publishRecipe(Product $product, array $shares, ...$options): RecipeVers
 }
 
 /**
- * The legacy pivot as herb id => percentage.
+ * The recipe in force as material item id => percentage.
  *
  * @return array<int, float>
  */
-function legacyRecipe(Product $product): array
+function activeRecipe(Product $product): array
 {
-    return $product->herbs()->orderBy('herbs.id')->get()
-        ->mapWithKeys(fn (Herb $herb): array => [$herb->id => (float) $herb->pivot->percentage])
+    return $product->fresh()->recipeMaterials()
+        ->sortBy('id')
+        ->mapWithKeys(fn (Item $material): array => [$material->id => (float) $material->recipe_percentage])
         ->all();
 }
 
@@ -67,16 +67,16 @@ describe('publishing a recipe', function () {
             ->and($version->creator->is($actor))->toBeTrue()
             ->and($version->note)->toBe('Erstrezeptur')
             ->and($version->lines->pluck('percentage', 'item_id')->all())->toBe([
-                $this->materialA->item_id => '60.000',
-                $this->materialB->item_id => '40.000',
+                $this->materialA->id => '60.000',
+                $this->materialB->id => '40.000',
             ])
             ->and($this->product->activeRecipeVersion->is($version))->toBeTrue();
     });
 
-    it('mirrors the recipe into the legacy herb_product pivot', function () {
+    it('exposes the recipe in force as the product\'s materials', function () {
         publishRecipe($this->product, [[$this->materialA, 60], [$this->materialB, 40]]);
 
-        expect(legacyRecipe($this->product))->toBe([
+        expect(activeRecipe($this->product))->toBe([
             $this->materialA->id => 60.0,
             $this->materialB->id => 40.0,
         ]);
@@ -93,7 +93,7 @@ describe('publishing a recipe', function () {
             ->and($second->valid_from->toDateTimeString())->toBe('2026-12-05 10:00:00')
             ->and($this->product->fresh()->activeRecipeVersion->is($second))->toBeTrue()
             ->and($first->fresh()->lines)->toHaveCount(2)
-            ->and(legacyRecipe($this->product))->toBe([
+            ->and(activeRecipe($this->product))->toBe([
                 $this->materialA->id => 50.0,
                 $this->materialC->id => 50.0,
             ]);
@@ -109,13 +109,9 @@ describe('publishing a recipe', function () {
             ->and($first->fresh()->superseded_at)->toBeNull();
     });
 
-    it('repairs a drifted legacy pivot on an unchanged publish', function () {
-        publishRecipe($this->product, [[$this->materialA, 60], [$this->materialB, 40]]);
-        $this->product->herbs()->detach($this->materialB->id);
-
-        publishRecipe($this->product, [[$this->materialA, 60], [$this->materialB, 40]]);
-
-        expect(legacyRecipe($this->product))->toHaveKey($this->materialB->id, 40.0);
+    it('rejects a finished good as an ingredient', function () {
+        expect(fn () => publishRecipe($this->product, [[Item::factory()->finishedGood()->create(), 100]]))
+            ->toThrow(DomainException::class, 'is not a raw material');
     });
 
     it('keeps three decimals of precision', function () {
@@ -127,14 +123,12 @@ describe('publishing a recipe', function () {
 
 describe('rejecting a recipe', function () {
     it('rejects invalid recipes without writing anything', function (Closure $lines, string $message) {
-        $this->product->herbs()->attach($this->materialA->id, ['percentage' => 100]);
-
         expect(fn () => app(PublishRecipeVersion::class)->execute($this->product, $lines()))
             ->toThrow(DomainException::class, $message);
 
         expect(RecipeVersion::count())->toBe(0)
             ->and(RecipeLine::count())->toBe(0)
-            ->and(legacyRecipe($this->product))->toBe([$this->materialA->id => 100.0]);
+            ->and(activeRecipe($this->product))->toBe([]);
     })->with([
         'empty' => [fn () => [], 'at least one ingredient'],
         'duplicate item' => [fn () => recipeOf([[test()->materialA, 50], [test()->materialA, 50]]), 'more than once'],
@@ -143,7 +137,7 @@ describe('rejecting a recipe', function () {
         'zero share' => [fn () => recipeOf([[test()->materialA, 100], [test()->materialB, 0]]), 'must be above 0'],
         'share above 100 %' => [fn () => recipeOf([[test()->materialA, 120], [test()->materialB, -20]]), 'at most 100 %'],
         'unknown item' => [fn () => [new RecipeLineInput(999999, 100)], 'does not exist'],
-        'non-herb item' => [fn () => [new RecipeLineInput(Item::createFinishedGood()->id, 100)], 'is not a raw material'],
+        'finished good' => [fn () => [new RecipeLineInput(Item::createFinishedGood('Product X 100 g')->id, 100)], 'is not a raw material'],
     ]);
 
     it('accepts rounding noise within a hundredth of a percent', function () {
@@ -189,8 +183,8 @@ describe('set-product-recipe tool', function () {
         KisServer::actingAs(operatorUser())->tool(SetProductRecipeTool::class, [
             'product' => 'Blend A',
             'recipe' => [
-                ['herb' => 'Material A', 'percentage' => 70],
-                ['herb' => 'Material B', 'percentage' => 30],
+                ['item' => 'Material A', 'percentage' => 70],
+                ['item' => 'Material B', 'percentage' => 30],
             ],
         ])->assertOk()->assertSee('is version 2 with 2 Zutaten');
 
@@ -198,15 +192,15 @@ describe('set-product-recipe tool', function () {
 
         expect($active->version)->toBe(2)
             ->and($active->created_by)->toBe(operatorUser()->id)
-            ->and(legacyRecipe($this->product))->toBe([$this->materialA->id => 70.0, $this->materialB->id => 30.0]);
+            ->and(activeRecipe($this->product))->toBe([$this->materialA->id => 70.0, $this->materialB->id => 30.0]);
     });
 
     it('errors on a recipe that does not sum to 100', function () {
         KisServer::tool(SetProductRecipeTool::class, [
             'product' => 'Blend A',
             'recipe' => [
-                ['herb' => 'Material A', 'percentage' => 30],
-                ['herb' => 'Material B', 'percentage' => 40],
+                ['item' => 'Material A', 'percentage' => 30],
+                ['item' => 'Material B', 'percentage' => 40],
             ],
         ])->assertHasErrors(['Recipe shares must sum to 100 %, got 70.000 %.']);
 
@@ -225,9 +219,9 @@ describe('product form', function () {
                 'name' => 'Blend B',
                 'product_type_id' => $this->type->id,
                 'variants' => [],
-                'recipeIngredients' => [
-                    ['herb_id' => $this->materialA->id, 'percentage' => 70],
-                    ['herb_id' => $this->materialB->id, 'percentage' => 30],
+                'recipe' => [
+                    ['item_id' => $this->materialA->id, 'percentage' => 70],
+                    ['item_id' => $this->materialB->id, 'percentage' => 30],
                 ],
             ])
             ->call('create')
@@ -237,7 +231,7 @@ describe('product form', function () {
 
         expect($product->activeRecipeVersion->version)->toBe(1)
             ->and($product->activeRecipeVersion->created_by)->toBe(operatorUser()->id)
-            ->and(legacyRecipe($product))->toBe([$this->materialA->id => 70.0, $this->materialB->id => 30.0]);
+            ->and(activeRecipe($product))->toBe([$this->materialA->id => 70.0, $this->materialB->id => 30.0]);
     });
 
     it('creates a product without a recipe and publishes nothing', function () {
@@ -246,7 +240,7 @@ describe('product form', function () {
                 'name' => 'Ohne Rezept',
                 'product_type_id' => $this->type->id,
                 'variants' => [],
-                'recipeIngredients' => [],
+                'recipe' => [],
             ])
             ->call('create')
             ->assertHasNoFormErrors();
@@ -258,35 +252,33 @@ describe('product form', function () {
     it('loads the active version into the form', function () {
         publishRecipe($this->product, [[$this->materialA, 60], [$this->materialB, 40]]);
 
-        $state = Livewire::test(EditProduct::class, ['record' => $this->product->id])->get('data.recipeIngredients');
+        $state = Livewire::test(EditProduct::class, ['record' => $this->product->id])->get('data.recipe');
 
         expect(array_values($state))->toEqual([
-            ['herb_id' => $this->materialA->id, 'percentage' => 60.0],
-            ['herb_id' => $this->materialB->id, 'percentage' => 40.0],
+            ['item_id' => $this->materialA->id, 'percentage' => 60.0],
+            ['item_id' => $this->materialB->id, 'percentage' => 40.0],
         ]);
     });
 
-    it('falls back to the legacy pivot for a product never published', function () {
-        $this->product->herbs()->attach($this->materialC->id, ['percentage' => 100]);
+    it('starts with an empty recipe for a product never published', function () {
+        $state = Livewire::test(EditProduct::class, ['record' => $this->product->id])->get('data.recipe');
 
-        $state = Livewire::test(EditProduct::class, ['record' => $this->product->id])->get('data.recipeIngredients');
-
-        expect(array_values($state))->toEqual([['herb_id' => $this->materialC->id, 'percentage' => 100.0]]);
+        expect($state)->toBe([]);
     });
 
     it('publishes a new version when the recipe lines change', function () {
         publishRecipe($this->product, [[$this->materialA, 60], [$this->materialB, 40]]);
 
         Livewire::test(EditProduct::class, ['record' => $this->product->id])
-            ->fillForm(['recipeIngredients' => [
-                ['herb_id' => $this->materialA->id, 'percentage' => 50],
-                ['herb_id' => $this->materialC->id, 'percentage' => 50],
+            ->fillForm(['recipe' => [
+                ['item_id' => $this->materialA->id, 'percentage' => 50],
+                ['item_id' => $this->materialC->id, 'percentage' => 50],
             ]])
             ->call('save')
             ->assertHasNoFormErrors();
 
         expect($this->product->fresh()->activeRecipeVersion->version)->toBe(2)
-            ->and(legacyRecipe($this->product))->toBe([$this->materialA->id => 50.0, $this->materialC->id => 50.0]);
+            ->and(activeRecipe($this->product))->toBe([$this->materialA->id => 50.0, $this->materialC->id => 50.0]);
     });
 
     it('keeps the version when only the name changes', function () {
@@ -304,12 +296,12 @@ describe('product form', function () {
 
     it('rejects a recipe that does not sum to 100', function () {
         Livewire::test(EditProduct::class, ['record' => $this->product->id])
-            ->fillForm(['recipeIngredients' => [
-                ['herb_id' => $this->materialA->id, 'percentage' => 50],
-                ['herb_id' => $this->materialB->id, 'percentage' => 40],
+            ->fillForm(['recipe' => [
+                ['item_id' => $this->materialA->id, 'percentage' => 50],
+                ['item_id' => $this->materialB->id, 'percentage' => 40],
             ]])
             ->call('save')
-            ->assertHasFormErrors(['recipeIngredients']);
+            ->assertHasFormErrors(['recipe']);
 
         expect(RecipeVersion::count())->toBe(0);
     });
@@ -318,11 +310,11 @@ describe('product form', function () {
         publishRecipe($this->product, [[$this->materialA, 100]]);
 
         Livewire::test(EditProduct::class, ['record' => $this->product->id])
-            ->fillForm(['recipeIngredients' => []])
+            ->fillForm(['recipe' => []])
             ->call('save')
-            ->assertHasFormErrors(['recipeIngredients']);
+            ->assertHasFormErrors(['recipe']);
 
-        expect(legacyRecipe($this->product))->toBe([$this->materialA->id => 100.0]);
+        expect(activeRecipe($this->product))->toBe([$this->materialA->id => 100.0]);
     });
 
     it('offers delete only for an empty draft', function () {

@@ -2,6 +2,7 @@
 
 namespace App\Services\Labels;
 
+use App\Labels\AbstractLabelTemplate;
 use App\Labels\LabelTemplate;
 use App\Labels\ParameterResolver;
 use App\Labels\TemplateRegistry;
@@ -50,6 +51,10 @@ class LabelRenderer
         $values['marks'] = $opts->marks;
         $values['slug'] = $this->slugFor($template, $pageKey, $label, $entity);
         $values['entity'] = $entity;
+
+        if ($template instanceof AbstractLabelTemplate) {
+            $values = $template->viewData($values);
+        }
 
         $body = View::make($pages[$pageKey], $values)->render();
 

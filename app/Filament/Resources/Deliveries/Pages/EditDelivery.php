@@ -67,9 +67,8 @@ class EditDelivery extends EditRecord
         return [
             $this->getSaveFormAction()->formId('form'),
             $this->getCancelFormAction()->formId('form'),
-            // Sacks are posted to the ledger; a delivery that has any is audit history.
-            DeleteAction::make()
-                ->hidden(fn (Delivery $record): bool => $record->bags()->withTrashed()->exists()),
+            // Deleting is governed by the DeliveryPolicy: only without consumed containers.
+            DeleteAction::make(),
         ];
     }
 }

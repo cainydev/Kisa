@@ -13,11 +13,11 @@ class InsufficientStockException extends DomainException
         public readonly int $itemId,
         public readonly string $locationCode,
         public readonly ?int $lotId,
-        public readonly ?int $bagId,
+        public readonly ?int $containerId,
         public readonly string $available,
         public readonly string $requested,
     ) {
-        $scope = collect(['lot' => $lotId, 'bag' => $bagId])
+        $scope = collect(['lot' => $lotId, 'container' => $containerId])
             ->filter(fn (?int $id): bool => $id !== null)
             ->map(fn (int $id, string $kind): string => "{$kind} #{$id}")
             ->implode(', ');

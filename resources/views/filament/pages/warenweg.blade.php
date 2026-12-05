@@ -61,10 +61,9 @@
             </p>
         </div>
     @else
-        {{-- The node id that is the current entity target, if any. Only bag/filling
-             entity traces have one; charge/product/variant traces do not, so the
-             re-anchor button shows on every eligible node in those modes. --}}
-        @php($currentTargetId = in_array($this->type, ['bag', 'filling', 'delivery'], true) && $this->entityId
+        {{-- The node id that is the current entity target, if any. Charge traces
+             have none, so the re-anchor button shows on every eligible node. --}}
+        @php($currentTargetId = $this->type !== 'charge' && $this->entityId
             ? "{$this->type}:{$this->entityId}"
             : null)
 
@@ -132,16 +131,16 @@
                                         <span x-show="detailNode.type === 'delivery'">
                                             <x-filament::icon icon="carbon-delivery" class="h-6 w-6" />
                                         </span>
-                                        <span x-show="detailNode.type === 'herb'">
+                                        <span x-show="detailNode.type === 'item'">
                                             <x-filament::icon icon="heroicon-o-cube-transparent" class="h-6 w-6" />
                                         </span>
-                                        <span x-show="detailNode.type === 'bag'">
+                                        <span x-show="detailNode.type === 'container'">
                                             <x-filament::icon icon="heroicon-o-shopping-bag" class="h-6 w-6" />
                                         </span>
-                                        <span x-show="detailNode.type === 'filling'">
+                                        <span x-show="detailNode.type === 'batch' || detailNode.type === 'run'">
                                             <x-filament::icon icon="heroicon-o-inbox" class="h-6 w-6" />
                                         </span>
-                                        <span x-show="detailNode.type === 'product'">
+                                        <span x-show="detailNode.type === 'product' || detailNode.type === 'variant'">
                                             <x-filament::icon icon="heroicon-o-cube" class="h-6 w-6" />
                                         </span>
                                     </span>
@@ -181,6 +180,18 @@
                                     </div>
                                 </template>
 
+                                {{-- Compliance findings --}}
+                                <template x-if="detailNode.detail?.findings?.length">
+                                    <ul class="space-y-1 rounded-lg bg-danger-50 px-3 py-2 text-sm text-danger-700 dark:bg-danger-500/10 dark:text-danger-400">
+                                        <template x-for="finding in detailNode.detail.findings" :key="finding">
+                                            <li class="flex items-center gap-2">
+                                                <x-filament::icon icon="heroicon-m-exclamation-triangle" class="h-4 w-4 shrink-0" />
+                                                <span x-text="finding"></span>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </template>
+
                                 {{-- Key/value rows --}}
                                 <template x-if="detailNode.detail?.rows?.length">
                                     <dl class="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
@@ -195,7 +206,7 @@
                                     </dl>
                                 </template>
 
-                                {{-- Consumption bar (bag): verworfen / verbraucht / übrig --}}
+                                {{-- Consumption bar (container): verworfen / verbraucht / übrig --}}
                                 <template x-if="detailNode.detail?.amount">
                                     <div x-data="{
                                         a: detailNode.detail.amount,
@@ -284,14 +295,14 @@
                                     </div>
                                 </template>
 
-                                {{-- Recipe (product / variant / herb): herbs with their share --}}
+                                {{-- Recipe (product / variant): materials with their share --}}
                                 <template x-if="detailNode.detail?.recipe?.length">
                                     <div>
                                         <p class="mb-2 text-xs font-medium text-gray-500 dark:text-gray-400">Rezeptur</p>
                                         <div class="space-y-1.5">
-                                            <template x-for="ing in detailNode.detail.recipe" :key="ing.herb">
+                                            <template x-for="ing in detailNode.detail.recipe" :key="ing.material">
                                                 <div class="flex items-center gap-3">
-                                                    <div class="w-32 shrink-0 truncate text-sm text-gray-700 dark:text-gray-300" x-text="ing.herb"></div>
+                                                    <div class="w-32 shrink-0 truncate text-sm text-gray-700 dark:text-gray-300" x-text="ing.material"></div>
                                                     <div class="h-2 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-white/10">
                                                         <div class="h-full rounded-full bg-primary-500" :style="`width: ${ing.percentage}%`"></div>
                                                     </div>
@@ -313,9 +324,9 @@
                                 </template>
                             </div>
 
-                            {{-- Footer: re-anchor the trace onto this node (bag/filling only) --}}
+                            {{-- Footer: re-anchor the trace onto this node --}}
                             <div class="border-t border-gray-100 px-6 py-4 dark:border-white/10"
-                                x-show="['bag', 'filling', 'delivery'].includes(detailNode.type) && detailNode.id !== currentTargetId">
+                                x-show="['container', 'batch', 'run', 'delivery', 'supplier', 'item', 'product', 'variant'].includes(detailNode.type) && detailNode.id !== currentTargetId">
                                 <button type="button"
                                     x-on:click="closeModal(); $wire.traceNode(detailNode.type, Number(detailNode.id.split(':')[1]))"
                                     class="flex w-full items-center justify-center gap-2 rounded-lg bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900">
@@ -337,8 +348,8 @@
                 @foreach ([
                     ['Lieferanten', $agg['suppliers'], 'heroicon-o-user-group'],
                     ['Lieferungen', $agg['deliveries'], 'carbon-delivery'],
-                    ['Gebinde', $agg['bags'], 'heroicon-o-shopping-bag'],
-                    ['Abfüllungen', $agg['fillings'], 'heroicon-o-inbox'],
+                    ['Gebinde', $agg['containers'], 'heroicon-o-shopping-bag'],
+                    ['Ansätze', $agg['batches'], 'heroicon-o-inbox'],
                     ['Stück abgefüllt', $agg['unitsOut'], 'heroicon-o-cube'],
                 ] as [$label, $value, $icon])
                     <div class="rounded-xl bg-gray-50 p-4 dark:bg-white/5">

@@ -29,9 +29,7 @@ class ResolveBillbeeOutboxEntry
 
             $entry->update(['status' => OutboxStatus::Succeeded, 'processed_at' => now()]);
 
-            $output = BatchOutput::with('legacyPosition')->find($entry->payload['batch_output_id'] ?? null);
-            $output?->update(['uploaded_to_external' => true]);
-            $output?->legacyPosition?->updateQuietly(['uploaded' => true]);
+            BatchOutput::query()->find($entry->payload['batch_output_id'] ?? null)?->update(['uploaded_to_external' => true]);
 
             return $entry;
         });

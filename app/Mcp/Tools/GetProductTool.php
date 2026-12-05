@@ -2,8 +2,8 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Catalog\Models\Item;
 use App\Mcp\Concerns\ResolvesEntities;
-use App\Models\Herb;
 use App\Models\Variant;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Number;
@@ -12,7 +12,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Get one product in detail: its type, full recipe (herbs and their percentages), and variants (size, sku, current stock).')]
+#[Description('Get one product in detail: its type, full recipe in force (materials and their percentages), and variants (size, sku, current stock).')]
 class GetProductTool extends Tool
 {
     use ResolvesEntities;
@@ -30,14 +30,14 @@ class GetProductTool extends Tool
             return Response::error("No product found matching \"{$validated['product']}\". Use list-products.");
         }
 
-        $product->loadMissing('type', 'herbs', 'variants');
+        $product->loadMissing('type', 'variants');
+        $materials = $product->recipeMaterials();
 
-        $recipe = $product->herbs
-            ->sortByDesc(fn (Herb $h) => $h->pivot->percentage)
-            ->map(fn (Herb $h): string => "  • {$h->name}: {$h->pivot->percentage}%")
+        $recipe = $materials
+            ->map(fn (Item $item): string => "  • {$item->name}: {$item->recipe_percentage}%")
             ->implode("\n");
 
-        $recipeSum = $product->herbs->sum(fn (Herb $h) => (float) $h->pivot->percentage);
+        $recipeSum = $materials->sum(fn (Item $item): float => (float) $item->recipe_percentage);
 
         $variants = $product->variants
             ->sortBy('size')

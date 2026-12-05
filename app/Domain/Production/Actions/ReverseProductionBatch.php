@@ -5,7 +5,6 @@ namespace App\Domain\Production\Actions;
 use App\Domain\Production\Contracts\ExternalStockSync;
 use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\ProductionBatch;
-use App\Domain\Production\Services\LegacyBottlingBridge;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Domain\Stock\Services\InventoryLedger;
 use App\Models\User;
@@ -20,7 +19,6 @@ class ReverseProductionBatch
 {
     public function __construct(
         private InventoryLedger $ledger,
-        private LegacyBottlingBridge $bridge,
         private ExternalStockSync $externalStock,
     ) {}
 
@@ -49,8 +47,6 @@ class ReverseProductionBatch
             $reversal = $this->ledger->reverse($batch->consumptionDocument, $actor, $actorSource, $note);
 
             $batch->update(['status' => BatchStatus::Reversed, 'reversal_document_id' => $reversal->id]);
-
-            $this->bridge->forgetConsumption($batch);
 
             return $batch->fresh(['reversalDocument']);
         });

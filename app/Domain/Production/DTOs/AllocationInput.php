@@ -9,7 +9,7 @@ namespace App\Domain\Production\DTOs;
 readonly class AllocationInput
 {
     public function __construct(
-        public int $bagId,
+        public int $containerId,
         public int|float|string $plannedQuantity,
         public int|float|string|null $actualQuantity = null,
     ) {}

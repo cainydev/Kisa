@@ -2,7 +2,9 @@
 
 namespace App\Labels;
 
-use App\Models\Herb;
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Stock\Models\StockContainer;
+use App\Domain\Stock\Services\StockQuery;
 
 enum BioMode: string
 {
@@ -13,25 +15,26 @@ enum BioMode: string
     case Bio = 'bio';
 
     /**
-     * Derive bio status per herb at render time by inspecting the herb's
-     * current bags (ones with at least the configured remaining grams).
+     * Derive bio status per material at render time by inspecting its open
+     * containers (ones with at least the configured remaining grams).
      */
     case FromStock = 'from_stock';
 
-    /** Threshold (in grams) below which a bag is ignored when checking stock. */
+    /** Threshold (in grams) below which a container is ignored when checking stock. */
     public const STOCK_MIN_REMAINING_GRAMS = 100.0;
 
     /**
-     * Whether the given herb counts as bio under this mode. For the
-     * `from_stock` mode all currently-stocked bags must be bio for the herb
-     * to be considered bio (conservative — a single non-bio bag flips it).
+     * Whether the given material counts as bio under this mode. For the
+     * `from_stock` mode all currently-stocked containers must be bio for the
+     * material to be considered bio (conservative — one non-bio container
+     * flips it).
      */
-    public function herbIsBio(Herb $herb): bool
+    public function materialIsBio(Item $material): bool
     {
         return match ($this) {
             self::None => false,
             self::Bio => true,
-            self::FromStock => self::stockIsAllBio($herb),
+            self::FromStock => self::stockIsAllBio($material),
         };
     }
 
@@ -47,14 +50,16 @@ enum BioMode: string
         ];
     }
 
-    private static function stockIsAllBio(Herb $herb): bool
+    private static function stockIsAllBio(Item $material): bool
     {
-        $bags = $herb->bags()->get();
-        $relevant = $bags->filter(fn ($bag) => $bag->getCurrent() >= self::STOCK_MIN_REMAINING_GRAMS);
+        $containers = StockContainer::query()->where('item_id', $material->id)->open()->get();
+        $remaining = app(StockQuery::class)->onHandByContainer($containers->modelKeys());
+        $relevant = $containers->filter(fn (StockContainer $container): bool => $remaining->get($container->id, 0.0) >= self::STOCK_MIN_REMAINING_GRAMS);
+
         if ($relevant->isEmpty()) {
             return false;
         }
 
-        return $relevant->every(fn ($bag) => (bool) $bag->bio);
+        return $relevant->every(fn (StockContainer $container): bool => (bool) $container->bio);
     }
 }

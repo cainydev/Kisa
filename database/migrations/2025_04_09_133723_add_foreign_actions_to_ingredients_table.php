@@ -1,23 +1,20 @@
 <?php
 
-use App\Models\Ingredient;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-return new class extends Migration {
+return new class extends Migration
+{
     public function up(): void
     {
         // Clean up broken references
-        Ingredient::with(['position', 'herb', 'bag'])->get()
-            ->filter(function (Ingredient $ingredient) {
-                return $ingredient->position === null
-                    || $ingredient->herb === null
-                    || $ingredient->bag === null;
-            })
-            ->each(function (Ingredient $ingredient) {
-                $ingredient->delete();
-            });
+        DB::table('ingredients')
+            ->whereNotIn('bottle_position_id', DB::table('bottle_positions')->select('id'))
+            ->orWhereNotIn('herb_id', DB::table('herbs')->select('id'))
+            ->orWhereNotIn('bag_id', DB::table('bags')->select('id'))
+            ->delete();
 
         Schema::table('ingredients', function (Blueprint $table) {
             $table->foreign('bottle_position_id')

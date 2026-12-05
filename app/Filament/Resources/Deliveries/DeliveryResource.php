@@ -5,7 +5,7 @@ namespace App\Filament\Resources\Deliveries;
 use App\Filament\Resources\Deliveries\Pages\CreateDelivery;
 use App\Filament\Resources\Deliveries\Pages\EditDelivery;
 use App\Filament\Resources\Deliveries\Pages\ListDeliveries;
-use App\Filament\Resources\Deliveries\RelationManagers\BagsRelationManager;
+use App\Filament\Resources\Deliveries\RelationManagers\ContainersRelationManager;
 use App\Filament\Resources\Suppliers\SupplierResource;
 use App\Models\Delivery;
 use App\Models\Supplier;
@@ -56,13 +56,13 @@ class DeliveryResource extends Resource
 
     public static function getGloballySearchableAttributes(): array
     {
-        return ['delivered_date', 'supplier.shortname', 'bags.charge'];
+        return ['delivered_date', 'supplier.shortname', 'containers.charge'];
     }
 
     public static function getGlobalSearchResultDetails(Model $record): array
     {
         return [
-            'Gebinde' => $record->bags->count(),
+            'Gebinde' => $record->containers()->count(),
         ];
     }
 
@@ -85,8 +85,8 @@ class DeliveryResource extends Resource
                         Select::make('supplier_id')
                             ->label('Lieferant')
                             ->relationship('supplier', 'shortname')
-                            ->disabled(fn (?Delivery $record): bool => (bool) $record?->bags()->withTrashed()->exists())
-                            ->helperText(fn (?Delivery $record): ?string => $record?->bags()->withTrashed()->exists()
+                            ->disabled(fn (?Delivery $record): bool => (bool) $record?->containers()->exists())
+                            ->helperText(fn (?Delivery $record): ?string => $record?->containers()->exists()
                                 ? 'Gebinde sind bereits erfasst; der Lieferant ist festgeschrieben.'
                                 : null)
                             ->live()
@@ -275,7 +275,7 @@ class DeliveryResource extends Resource
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('charges')
-                    ->getStateUsing(fn (Delivery $record) => $record->bags->pluck('charge')->unique()->join(', '))
+                    ->getStateUsing(fn (Delivery $record) => $record->containers->pluck('charge')->unique()->join(', '))
                     ->hidden()
                     ->searchable(),
             ])
@@ -291,16 +291,16 @@ class DeliveryResource extends Resource
                         true: fn ($query) => $query->whereHas('media'),
                         false: fn ($query) => $query->whereDoesntHave('media'),
                     ),
-                SelectFilter::make('herbs')
+                SelectFilter::make('items')
                     ->label('Enthält Rohstoff')
                     ->multiple()
                     ->searchable()
-                    ->relationship('bags.herb', 'name'),
+                    ->relationship('containers.item', 'name'),
                 SelectFilter::make('charges')
                     ->label('Enthält Charge')
                     ->multiple()
                     ->searchable()
-                    ->relationship('bags', 'charge'),
+                    ->relationship('containers', 'charge'),
             ], layout: FiltersLayout::AboveContent)
             ->filtersFormColumns(4)
             ->recordActions([
@@ -312,7 +312,7 @@ class DeliveryResource extends Resource
     public static function getRelations(): array
     {
         return [
-            BagsRelationManager::class,
+            ContainersRelationManager::class,
         ];
     }
 

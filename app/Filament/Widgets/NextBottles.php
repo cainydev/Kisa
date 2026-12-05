@@ -3,9 +3,8 @@
 namespace App\Filament\Widgets;
 
 use App\Filament\Resources\Bottles\BottleResource;
-use App\Models\Bottle;
 use App\Models\Variant;
-use App\Support\Stats\VariantStats;
+use App\Services\Production\ProductionPlanner;
 use Filament\Actions\BulkAction;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
@@ -104,14 +103,14 @@ class NextBottles extends Widget implements HasActions, HasSchemas, HasTable
                                 $q2->where('exclude_from_statistics', false);
                             });
                     })
-                    ->with('product')
+                    ->with('product', 'forecast')
                     ->get();
 
                 // Sort by stock - (average_monthly_sales * extrapolate_months)
-                $variants = $variants->sortBy(fn ($v) => $v->stock - (VariantStats::for($v)->averageMonthlySales() * $extrapolateMonths))->take($this->maxEntries);
+                $variants = $variants->sortBy(fn ($v) => $v->stock - (($v->forecast?->forecastMonthlyUsage() ?? 0) * $extrapolateMonths))->take($this->maxEntries);
 
                 return $variants->map(function (Variant $v) use ($extrapolateMonths, $roundUp) {
-                    $averageMonthlySales = VariantStats::for($v)->averageMonthlySales();
+                    $averageMonthlySales = $v->forecast?->forecastMonthlyUsage() ?? 0;
                     $needed = max($this->minItems, intval($extrapolateMonths * $averageMonthlySales - $v->stock));
                     if ($roundUp !== 'none') {
                         $roundValue = (int) $roundUp;
@@ -146,22 +145,18 @@ class NextBottles extends Widget implements HasActions, HasSchemas, HasTable
                     ->label('Abfüllung erstellen mit Auswahl')
                     ->action(function (Collection $records) {
                         if ($records->isEmpty()) {
-                            Notification::warning()
+                            Notification::make()->warning()
                                 ->title('Keine Varianten ausgewählt.')
                                 ->send();
                             throw new Halt;
                         }
-                        $bottle = Bottle::create([
-                            'date' => now(),
-                            'user_id' => auth()->user()->id,
-                            'note' => 'Auto bottle '.now()->format('Y-m-d H:i'),
-                        ]);
-                        foreach ($records as $rec) {
-                            $bottle->positions()->create([
-                                'variant_id' => $rec['variant_id'],
-                                'count' => $rec['needed_count'],
-                            ]);
-                        }
+                        $bottle = app(ProductionPlanner::class)->createBottle(
+                            collect($records)->map(fn (array $rec): array => [
+                                'variant_id' => (int) $rec['variant_id'],
+                                'min_needed_quantity' => (int) $rec['needed_count'],
+                            ])->values(),
+                            auth()->user(),
+                        );
 
                         return redirect(BottleResource::getUrl('edit', ['record' => $bottle->id]));
                     })

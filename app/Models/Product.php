@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Catalog\Models\RecipeLine;
 use App\Domain\Catalog\Models\RecipeVersion;
+use App\Domain\Production\Models\ProductionBatch;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Collection;
 
 /**
  * Represents a final product.
@@ -26,26 +29,17 @@ class Product extends Model
     ];
 
     /**
-     * Returns the percentage of a herb in the recipe
-     *
-     * @param  Herb  $herb  The herb to check
-     * @return float The percentage amount
+     * The finished-good items of the variants are named after the product.
      */
-    public function getPercentage(Herb $herb): float
+    protected static function booted(): void
     {
-        if ($this->herbs->contains($herb)) {
-            return $this->herbs->find($herb)->pivot->percentage;
-        } else {
-            return 0.0;
-        }
-    }
-
-    /**
-     * The recipe ingredients
-     */
-    public function recipeIngredients(): HasMany
-    {
-        return $this->hasMany(RecipeIngredient::class);
+        static::updated(function (self $product): void {
+            if ($product->wasChanged('name')) {
+                $product->variants()->with('item')->get()->each(
+                    fn (Variant $variant) => $variant->item?->update(['name' => trim("{$product->name} {$variant->size} g")])
+                );
+            }
+        });
     }
 
     /**
@@ -83,10 +77,29 @@ class Product extends Model
         );
     }
 
-    public function herbs(): BelongsToMany
+    /**
+     * The materials of the recipe in force, largest share first, each with
+     * its share in `recipe_percentage`. Empty without a published recipe.
+     *
+     * @return Collection<int, Item>
+     */
+    public function recipeMaterials(): Collection
     {
-        return $this->belongsToMany(Herb::class, 'herb_product')
-            ->withPivot('percentage');
+        $lines = $this->activeRecipeVersion?->lines()->with('item')->get() ?? collect();
+
+        return $lines
+            ->filter(fn (RecipeLine $line): bool => $line->item !== null)
+            ->map(fn (RecipeLine $line): Item => $line->item->setAttribute('recipe_percentage', (float) $line->percentage))
+            ->sortBy([['recipe_percentage', 'desc'], ['name', 'asc']])
+            ->values();
+    }
+
+    /**
+     * Every batch mixed of this product.
+     */
+    public function productionBatches(): HasMany
+    {
+        return $this->hasMany(ProductionBatch::class);
     }
 
     public function labels(): MorphMany

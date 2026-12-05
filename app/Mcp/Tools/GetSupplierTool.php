@@ -10,7 +10,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Get one supplier in detail: contact info, current control body and certificate, the herbs they supply, and their most recent deliveries.')]
+#[Description('Get one supplier in detail: contact info, current control body and certificate, the materials they supply by default, and their most recent deliveries.')]
 class GetSupplierTool extends Tool
 {
     use ResolvesEntities;
@@ -29,14 +29,14 @@ class GetSupplierTool extends Tool
             return Response::error("No supplier found matching \"{$validated['supplier']}\". Use list-suppliers to see available suppliers.");
         }
 
-        $supplier->loadMissing('certificates.bioInspector', 'herbs', 'deliveries');
+        $supplier->loadMissing('certificates.bioInspector', 'items', 'deliveries');
 
         $current = $supplier->currentCertificate();
         $certLine = $current
             ? "{$current->certificate_number} ({$current->bioInspector?->label}), gültig bis ".($current->valid_until?->format('d.m.Y') ?? '—')
             : 'kein gültiges Zertifikat';
 
-        $herbs = $supplier->herbs->pluck('name')->sort()->implode(', ') ?: '(keine)';
+        $materials = $supplier->items->pluck('name')->sort()->implode(', ') ?: '(keine)';
 
         $recentDeliveries = $supplier->deliveries()
             ->latest('delivered_date')
@@ -49,7 +49,7 @@ class GetSupplierTool extends Tool
         $text = "Supplier #{$supplier->id}: {$supplier->company} ({$supplier->shortname})\n"
             .'Kontakt: '.($supplier->contact ?: '—').' · '.($supplier->email ?: '—').' · '.($supplier->phone ?: '—')."\n"
             ."Aktuelle Kontrollstelle / Zertifikat: {$certLine}\n\n"
-            ."Gelieferte Rohstoffe: {$herbs}\n\n"
+            ."Gelieferte Rohstoffe: {$materials}\n\n"
             .'Letzte Lieferungen:'."\n".($recentDeliveries ?: '  (keine)');
 
         return Response::text($text);

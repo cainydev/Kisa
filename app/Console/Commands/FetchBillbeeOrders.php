@@ -2,12 +2,12 @@
 
 namespace App\Console\Commands;
 
+use App\Domain\Reporting\Services\VariantForecastService;
 use App\Facades\Billbee;
 use App\Models\Variant;
 use App\Services\Billbee\BillbeeProductLookup;
 use App\Services\Billbee\SyncBillbeeOrder;
 use App\Services\Billbee\SyncVariantStock;
-use App\Services\VariantStatisticsService;
 use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Order as BillbeeOrder;
 use BillbeeDe\BillbeeAPI\Query\OrderQuery;
@@ -285,7 +285,7 @@ class FetchBillbeeOrders extends Command implements Isolatable
             $statsBar->start();
 
             $fresh->chunk(50)->each(function ($chunk) use ($statsBar) {
-                VariantStatisticsService::generate($chunk);
+                app(VariantForecastService::class)->generate($chunk->modelKeys());
                 $statsBar->advance($chunk->count());
             });
 

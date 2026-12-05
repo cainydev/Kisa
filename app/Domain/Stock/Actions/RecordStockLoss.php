@@ -8,11 +8,10 @@ use App\Domain\Stock\Enums\ActorSource;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
 use App\Domain\Stock\Models\StockLocation;
 use App\Domain\Stock\Services\InventoryLedger;
-use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -39,7 +38,7 @@ class RecordStockLoss
      * @throws DomainException when the reason is not a loss reason or the location is not internal
      */
     public function execute(
-        Bag $bag,
+        StockContainer $container,
         int|float|string $quantity,
         StockMovementReason $reason,
         ?CarbonInterface $occurredAt = null,
@@ -56,8 +55,8 @@ class RecordStockLoss
             throw new DomainException('Verluste können nur aus Lager oder Quarantäne gebucht werden.');
         }
 
-        return DB::transaction(function () use ($bag, $quantity, $reason, $occurredAt, $from, $actor, $actorSource, $note): StockDocument {
-            $from ??= MoveBalances::positiveAt(LocationCode::Warehouse, ['bag_id' => $bag->id])->isNotEmpty()
+        return DB::transaction(function () use ($container, $quantity, $reason, $occurredAt, $from, $actor, $actorSource, $note): StockDocument {
+            $from ??= MoveBalances::positiveAt(LocationCode::Warehouse, ['container_id' => $container->id])->isNotEmpty()
                 ? LocationCode::Warehouse
                 : LocationCode::Quarantine;
 
@@ -65,23 +64,20 @@ class RecordStockLoss
                 type: StockDocumentType::Loss,
                 occurredAt: $occurredAt ?? now(),
                 lines: [new StockTransferLine(
-                    itemId: $bag->lot->item_id,
+                    itemId: $container->lot->item_id,
                     quantity: $quantity,
                     fromLocationId: StockLocation::byCode($from)->id,
                     toLocationId: StockLocation::byCode(LocationCode::Scrap)->id,
-                    lotId: $bag->lot_id,
-                    bagId: $bag->id,
+                    lotId: $container->lot_id,
+                    containerId: $container->id,
                 )],
                 reason: $reason,
                 actor: $actor,
                 actorSource: $actorSource,
-                referenceType: $bag->getMorphClass(),
-                referenceId: $bag->id,
+                referenceType: $container->getMorphClass(),
+                referenceId: $container->id,
                 note: $note,
             ));
-
-            // Legacy readers count waste in whole grams until they read the ledger.
-            $bag->increment('trashed', (int) round(Thousandths::parse($quantity) / Thousandths::SCALE));
 
             return $document;
         });

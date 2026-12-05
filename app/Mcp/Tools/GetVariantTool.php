@@ -2,8 +2,8 @@
 
 namespace App\Mcp\Tools;
 
+use App\Domain\Reporting\Models\ItemForecast;
 use App\Models\Variant;
-use App\Support\Stats\VariantStats;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Number;
 use Laravel\Mcp\Request;
@@ -31,10 +31,10 @@ class GetVariantTool extends Tool
             return Response::error("No variant found matching \"{$identifier}\".");
         }
 
-        $stats = VariantStats::for($variant);
+        $rate = $variant->forecast?->forecast_daily_usage ?? 0.0;
         $size = Number::kilos($variant->size);
-        $avgDaily = number_format($stats->averageDailySales(), 2);
-        $depletion = $stats->estimatedDepletionDate()?->format('d.m.Y') ?? 'unbekannt';
+        $avgDaily = number_format($rate, 2);
+        $depletion = ItemForecast::depletion((float) ($variant->stock ?? 0), $rate)?->format('d.m.Y') ?? 'unbekannt';
 
         $text = "Variant #{$variant->id}\n"
             .'Produkt: '.($variant->product?->name ?? '—')."\n"

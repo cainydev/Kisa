@@ -2,9 +2,10 @@
 
 namespace App\Filament\Pages;
 
+use App\Domain\Reporting\DTOs\MassBalanceRow;
+use App\Domain\Reporting\Services\MassBalanceReport;
 use App\Enums\NavigationGroup;
 use App\Support\PrintPdf;
-use App\Support\Stats\MassBalance;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Pages\Page;
@@ -23,10 +24,11 @@ use UnitEnum;
 /**
  * Mengenflussrechnung / Warenstrombilanz.
  *
- * Per raw material, reconciles Eingang (deliveries) against Verbrauch
- * (fillings) + Ausschuss (verworfen) + Bestand over an optional date window,
- * and flags any herb where more left than came in — the mass-balance check a
- * Bio-Kontrolleur runs. All figures are computed live (set-based queries).
+ * Per raw material over an optional period, straight from the stock ledger:
+ * Anfangsbestand + Zugänge − Verbrauch − Verluste ± Korrekturen = Endbestand.
+ * Materials where more left than was justified, or stock appeared through
+ * corrections alone, are flagged — the mass-balance check an organic
+ * inspector runs.
  */
 class Mengenfluss extends Page implements HasTable
 {
@@ -150,20 +152,17 @@ class Mengenfluss extends Page implements HasTable
         return "{$from} – {$to}";
     }
 
-    protected function balance(): MassBalance
-    {
-        return MassBalance::between($this->dateFrom, $this->dateTo);
-    }
-
     /**
-     * All balance rows for the window (unfiltered by the issues toggle),
+     * All balance rows for the period (unfiltered by the issues toggle),
      * computed once per request.
      *
      * @return Collection<int, array<string, mixed>>
      */
     protected function allRows(): Collection
     {
-        return $this->rowCache ??= $this->balance()->rows();
+        return $this->rowCache ??= MassBalanceReport::between($this->dateFrom, $this->dateTo)
+            ->rows()
+            ->map(fn (MassBalanceRow $row): array => $row->toArray());
     }
 
     /**
@@ -179,13 +178,17 @@ class Mengenfluss extends Page implements HasTable
     }
 
     /**
-     * Totals derived from the already-computed rows — no second query pass.
-     *
      * @return array<string, float|int>
      */
     public function totals(): array
     {
-        return $this->totalsCache ??= MassBalance::totalsForRows($this->allRows());
+        return $this->totalsCache ??= [
+            'items' => $this->allRows()->count(),
+            ...collect(['opening', 'receipts', 'consumption', 'losses', 'adjustments', 'closing'])
+                ->mapWithKeys(fn (string $key): array => [$key => round($this->allRows()->sum($key), 3)])
+                ->all(),
+            'implausible' => $this->allRows()->where('plausible', false)->count(),
+        ];
     }
 
     protected function flush(): void
@@ -205,13 +208,20 @@ class Mengenfluss extends Page implements HasTable
 
     public function table(Table $table): Table
     {
+        $quantity = fn (string $name, string $label): TextColumn => TextColumn::make($name)
+            ->label($label)
+            ->alignEnd()
+            ->sortable()
+            ->formatStateUsing(fn ($state) => $this->kg((float) $state))
+            ->color('gray');
+
         return $table
             ->records(function (int $page, int $recordsPerPage, ?string $sortColumn, ?string $sortDirection, ?string $search): LengthAwarePaginator {
                 $rows = $this->rows();
 
                 if (filled($search)) {
                     $needle = Str::lower($search);
-                    $rows = $rows->filter(fn (array $r) => str_contains(Str::lower($r['herb']), $needle));
+                    $rows = $rows->filter(fn (array $r) => str_contains(Str::lower($r['item']), $needle));
                 }
 
                 if ($sortColumn) {
@@ -229,54 +239,39 @@ class Mengenfluss extends Page implements HasTable
                     currentPage: $page,
                 );
             })
-            ->defaultSort('delivered', 'desc')
+            ->defaultSort('receipts', 'desc')
             ->paginationPageOptions([25, 50, 100])
             ->recordClasses(fn (array $record) => $record['plausible'] ? null : 'fi-mengenfluss-flagged')
             ->columns([
-                TextColumn::make('herb')
+                TextColumn::make('item')
                     ->label('Rohstoff')
                     ->weight('medium')
                     ->searchable()
                     ->sortable()
                     ->icon(fn (array $record) => $record['plausible'] ? null : 'heroicon-m-exclamation-triangle')
-                    ->iconColor('danger'),
+                    ->iconColor('danger')
+                    ->tooltip(fn (array $record): ?string => $record['anomalies'] === [] ? null : implode("\n", $record['anomalies'])),
 
-                TextColumn::make('delivered')
-                    ->label('Eingang')
+                $quantity('opening', 'Anfangsbestand'),
+                $quantity('receipts', 'Zugänge'),
+                $quantity('consumption', 'Verbrauch'),
+                $quantity('losses', 'Verluste'),
+
+                TextColumn::make('adjustments')
+                    ->label('Korrekturen')
                     ->alignEnd()
                     ->sortable()
-                    ->formatStateUsing(fn ($state) => $this->kg((float) $state))
-                    ->color('gray'),
+                    ->formatStateUsing(fn ($state) => ((float) $state > 0 ? '+' : ((float) $state < 0 ? '−' : '')).$this->kg(abs((float) $state)))
+                    ->color(fn (array $record): string => $record['adjustments'] > MassBalanceRow::TOLERANCE ? 'danger' : 'gray'),
 
-                TextColumn::make('used')
-                    ->label('Verbrauch')
-                    ->alignEnd()
-                    ->sortable()
-                    ->formatStateUsing(fn ($state) => $this->kg((float) $state))
-                    ->color('gray'),
-
-                TextColumn::make('trashed')
-                    ->label('Verlust')
-                    ->alignEnd()
-                    ->sortable()
-                    ->formatStateUsing(fn ($state) => $this->kg((float) $state))
-                    ->color('gray'),
-
-                TextColumn::make('stock')
-                    ->label('Bestand')
+                TextColumn::make('closing')
+                    ->label('Endbestand')
                     ->alignEnd()
                     ->sortable()
                     ->weight('semibold')
-                    ->formatStateUsing(fn ($state) => $this->kg((float) $state)),
-
-                TextColumn::make('balance')
-                    ->label('Bilanz')
-                    ->alignEnd()
                     ->badge()
-                    ->sortable()
-                    ->state(fn (array $record) => ($record['balance'] >= 0 ? '+' : '−').$this->kg(abs($record['balance'])))
-                    ->color(fn (array $record) => $record['plausible'] ? 'success' : 'danger')
-                    ->icon(fn (array $record) => $record['plausible'] ? 'heroicon-m-arrow-trending-up' : 'heroicon-m-arrow-trending-down'),
+                    ->formatStateUsing(fn ($state) => $this->kg((float) $state))
+                    ->color(fn (array $record) => $record['plausible'] ? 'success' : 'danger'),
             ])
             ->recordActions([
                 Action::make('trace')
@@ -284,8 +279,8 @@ class Mengenfluss extends Page implements HasTable
                     ->icon('heroicon-m-magnifying-glass-circle')
                     ->color('gray')
                     ->url(fn (array $record): string => Warenweg::getUrl([
-                        'type' => 'herb',
-                        'entityId' => $record['herb_id'],
+                        'type' => 'item',
+                        'entityId' => $record['item_id'],
                         'dateFrom' => $this->dateFrom,
                         'dateTo' => $this->dateTo,
                     ])),

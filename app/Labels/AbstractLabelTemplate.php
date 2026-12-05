@@ -18,6 +18,19 @@ abstract class AbstractLabelTemplate implements LabelTemplate
     }
 
     /**
+     * Extra or renamed variables for the page views, derived from the
+     * resolved parameter values. Templates whose pages share generic views
+     * use it to keep template-specific names out of the views.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    public function viewData(array $values): array
+    {
+        return $values;
+    }
+
+    /**
      * True when this template can render against just an entity, with no Label row supplying overrides.
      * That holds when every required Param has either an auto or literal default.
      */

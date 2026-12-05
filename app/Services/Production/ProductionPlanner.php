@@ -12,7 +12,6 @@ use App\Models\OrderPosition;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Variant;
-use App\Support\Stats\VariantStats;
 use Illuminate\Support\Collection;
 
 /**
@@ -34,7 +33,7 @@ class ProductionPlanner
      *     in_flight: int,
      *     min_needed_quantity: int,
      *     order_references: list<mixed>,
-     *     per_variant_herbs: iterable,
+     *     per_variant_materials: iterable,
      *     original_positions: list<int>
      * }>
      */
@@ -82,7 +81,7 @@ class ProductionPlanner
      */
     private function openOrderPositions(ProductionPlan $plan): Collection
     {
-        return Order::with(['positions.variant', 'positions.order'])
+        return Order::with(['positions.variant.forecast', 'positions.variant.product.activeRecipeVersion.lines', 'positions.order'])
             ->whereNotNull('paid_at')
             ->whereNull('shipped_at')
             ->where('created_at', '>=', $plan->since)
@@ -122,7 +121,7 @@ class ProductionPlanner
         if ($variant->size <= $plan->extrapolateMaxSize) {
             // In-flight units count towards the near-term buffer too, so
             // planning again does not add another full projection on top.
-            $projected = (int) ceil($plan->extrapolateMonths * VariantStats::for($variant)->averageMonthlySales());
+            $projected = (int) ceil($plan->extrapolateMonths * ($variant->forecast?->forecastMonthlyUsage() ?? 0));
             $quantity = max($quantity, max(0, $projected - $inFlightUnits));
         }
 
@@ -138,7 +137,7 @@ class ProductionPlanner
                 'order_references' => $group
                     ->map(fn (OrderPosition $p) => $p->order?->order_number ?? $p->order?->reference ?? $p->order_id)
                     ->unique()->values()->all(),
-                'per_variant_herbs' => $variant->herbsNeededFor($quantity) ?: [],
+                'per_variant_materials' => $variant->materialsNeededFor($quantity),
                 'original_positions' => $group->pluck('id')->all(),
             ],
         ];

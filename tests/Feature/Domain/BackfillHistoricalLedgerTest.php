@@ -1,50 +1,47 @@
 <?php
 
-use App\Domain\Stock\DTOs\BackfillReport;
+use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Domain\Stock\Enums\LocationType;
-use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
 use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
-use App\Domain\Stock\Services\BackfillHistoricalLedger;
 use App\Domain\Stock\Services\InventoryLedger;
+use App\Domain\Stock\Services\StockQuery;
 use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
-use App\Models\BottlePosition;
-use App\Models\Herb;
-use App\Models\Variant;
-use App\Support\Stats\HerbStock;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Draw from a bag once per date: date => grams.
+ * The historical ledger backfill, run the way it runs in production: the
+ * schema is rolled back to before the legacy retirement chain, legacy rows
+ * are written, and the chain migrates forward up to the ledger backfill.
+ */
+const LEDGER_BACKFILL = '2026_12_05_100200_backfill_historical_stock_ledger';
+
+/**
+ * Draw from a legacy container once per date: date => grams.
  *
+ * @param  array{item: int, row: int, name: string}  $material
  * @param  array<string, float>  $draws
  */
-function drawHistorically(Bag $bag, array $draws): void
+function drawHistorically(array $material, int $container, array $draws): void
 {
-    $variant = Variant::where('product_id', $bag->herb->products()->value('products.id'))->first()
-        ?? productVariant("Product of {$bag->herb->name}", [$bag->herb_id => 100]);
+    $variant = legacyVariant(legacyProduct("Product of {$material['name']} #{$container}", [$material['item'] => 100]), 100);
 
     foreach ($draws as $date => $grams) {
-        bottleFrom($variant, 1, $date, [$bag], [$bag->id => $grams]);
+        legacyPosition(legacyRun($date), $variant, 1, null, [$container => $grams]);
     }
 }
 
-function legacyBagOf(Herb $herb, int $size, string $deliveredOn, array $attributes = []): Bag
-{
-    return containerOf($herb, $size, ['delivery_id' => deliveryOn($deliveredOn, $herb->supplier)->id, ...$attributes]);
-}
-
 /**
- * Grams of the bag across all internal locations.
+ * Grams of the container across all internal locations.
  */
-function internalStockOf(Bag $bag): string
+function internalStockOf(int $container): string
 {
     $total = StockBalance::query()
-        ->where('bag_id', $bag->id)
+        ->where('container_id', $container)
         ->whereHas('location', fn ($query) => $query->where('type', LocationType::Internal->value))
         ->get()
         ->sum(fn (StockBalance $balance): int => Thousandths::parse($balance->getRawOriginal('quantity_on_hand')));
@@ -52,21 +49,13 @@ function internalStockOf(Bag $bag): string
     return Thousandths::format($total);
 }
 
-function internalStockOfHerb(Herb $herb): float
-{
-    return round(
-        Bag::withTrashed()->where('herb_id', $herb->id)->get()->sum(fn (Bag $bag): float => (float) internalStockOf($bag)),
-        HerbStock::PRECISION,
-    );
-}
-
 /**
  * @return list<string>
  */
-function reasonsOf(Bag $bag): array
+function reasonsOf(int $container): array
 {
     return StockDocument::query()
-        ->whereHas('entries', fn ($query) => $query->where('bag_id', $bag->id))
+        ->whereHas('entries', fn ($query) => $query->where('container_id', $container))
         ->orderBy('id')
         ->get()
         ->map(fn (StockDocument $document): string => $document->type->value.($document->reason ? ":{$document->reason->value}" : ''))
@@ -74,102 +63,89 @@ function reasonsOf(Bag $bag): array
 }
 
 beforeEach(function () {
+    $this->previousConnection = useIsolatedDatabase();
+    rollBackMigrationsFrom(LEGACY_CHAIN_START);
+
     // Normal: two fractional draws; a sibling with a partial waste booking.
-    $this->materialA = materialNamed('Material A');
-    $this->normal = legacyBagOf($this->materialA, 1000, '2026-01-10');
-    drawHistorically($this->normal, ['2026-02-01' => 125.5, '2026-02-15' => 74.25]);
-    $this->partlyWasted = legacyBagOf($this->materialA, 500, '2026-01-10', ['trashed' => 100]);
+    $this->materialA = legacyMaterial('Material A');
+    $this->normal = legacyContainer($this->materialA, 1000, '2026-01-10');
+    drawHistorically($this->materialA, $this->normal, ['2026-02-01' => 125.5, '2026-02-15' => 74.25]);
+    $this->partlyWasted = legacyContainer($this->materialA, 500, '2026-01-10', ['trashed' => 100]);
 
     // Group A: discarded with the half-gram remainder rounded up into trashed.
-    $this->rounded = legacyBagOf(materialNamed('Material B'), 1000, '2026-01-12');
-    drawHistorically($this->rounded, ['2026-02-03' => 958.5]);
-    $this->rounded->forceFill(['trashed' => 42])->save();
-    $this->rounded->delete();
+    $materialB = legacyMaterial('Material B');
+    $this->rounded = legacyContainer($materialB, 1000, '2026-01-12', ['trashed' => 42, 'deleted_at' => '2026-03-01 10:00:00']);
+    drawHistorically($materialB, $this->rounded, ['2026-02-03' => 958.5]);
 
-    // Group B: the last draw takes the bag 120.5 g below zero.
-    $this->drifted = legacyBagOf(materialNamed('Material C'), 500, '2026-01-15');
-    drawHistorically($this->drifted, ['2026-03-01' => 300, '2026-03-05' => 320.5]);
+    // Group B: the last draw takes the container 120.5 g below zero.
+    $materialC = legacyMaterial('Material C');
+    $this->drifted = legacyContainer($materialC, 500, '2026-01-15');
+    drawHistorically($materialC, $this->drifted, ['2026-03-01' => 300, '2026-03-05' => 320.5]);
 
     // Group C: overdrawn on day 1, drawn again on day 2.
-    $this->unattributed = legacyBagOf(materialNamed('Material D'), 200, '2026-01-20');
-    drawHistorically($this->unattributed, ['2026-04-01' => 250, '2026-04-02' => 100]);
+    $materialD = legacyMaterial('Material D');
+    $this->unattributed = legacyContainer($materialD, 200, '2026-01-20');
+    drawHistorically($materialD, $this->unattributed, ['2026-04-01' => 250, '2026-04-02' => 100]);
 
     // Overdrawn and discarded with the old negative trashed.
-    $this->negativeTrash = legacyBagOf(materialNamed('Material E'), 1000, '2026-01-25');
-    drawHistorically($this->negativeTrash, ['2026-05-01' => 1384]);
-    $this->negativeTrash->forceFill(['trashed' => -384])->save();
-    $this->negativeTrash->delete();
+    $materialE = legacyMaterial('Material E');
+    $this->negativeTrash = legacyContainer($materialE, 1000, '2026-01-25', ['trashed' => -384, 'deleted_at' => '2026-05-02 10:00:00']);
+    drawHistorically($materialE, $this->negativeTrash, ['2026-05-01' => 1384]);
 
     // Raw-deleted through the old "Entsorgen": 1000 g left, trashed 0.
-    $this->rawDeleted = legacyBagOf(materialNamed('Material F'), 1000, '2026-02-01');
-    $this->rawDeleted->delete();
+    $this->rawDeleted = legacyContainer(legacyMaterial('Material F'), 1000, '2026-02-01', ['deleted_at' => '2026-02-10 10:00:00']);
 
     // Unreleased and untouched: still in quality inspection.
-    $this->held = legacyBagOf(materialNamed('Material G'), 2000, '2026-06-01');
-    $this->held->lot->update(['status' => LotStatus::QualityInspection]);
+    $this->held = legacyContainer(legacyMaterial('Material G'), 2000, '2026-06-01', ['lot_status' => 'quality_inspection']);
 
-    // An overdrawn active bag next to a healthy one of the same herb.
-    $this->materialH = materialNamed('Material H');
-    $this->overdrawnSibling = legacyBagOf($this->materialH, 100, '2026-01-05');
-    drawHistorically($this->overdrawnSibling, ['2026-02-01' => 130]);
-    $this->healthySibling = legacyBagOf($this->materialH, 500, '2026-01-05');
+    // An overdrawn active container next to a healthy one of the same material.
+    $this->materialH = legacyMaterial('Material H');
+    $this->overdrawnSibling = legacyContainer($this->materialH, 100, '2026-01-05');
+    drawHistorically($this->materialH, $this->overdrawnSibling, ['2026-02-01' => 130]);
+    $this->healthySibling = legacyContainer($this->materialH, 500, '2026-01-05');
 
-    $this->report = app(BackfillHistoricalLedger::class)->run();
+    runMigrationsBetween(LEGACY_CHAIN_START, LEDGER_BACKFILL);
 });
 
-describe('historical backfill', function () {
+afterEach(function () {
+    leaveIsolatedDatabase($this->previousConnection);
+});
+
+describe('historical ledger backfill', function () {
     it('leaves a ledger that reconciles', function () {
         expect(app(InventoryLedger::class)->reconcile())->toBe([]);
     });
 
-    it('reports what it posted and which anomalies it booked', function () {
-        expect($this->report)->toBeInstanceOf(BackfillReport::class)
-            ->and($this->report->toArray())->toBe([
-                'alreadyBackfilled' => false,
-                'bagsProcessed' => 10,
-                'receiptsPosted' => 10,
-                'consumptionsPosted' => 9,
-                'discardsPosted' => 1,
-                'discardRoundings' => 1,
-                'derivedAmountDrifts' => 4,
-                'unattributedDraws' => 1,
-                'negativeTrashedSkipped' => 1,
-                'unrecordedDiscardsClosed' => 1,
-                'adjustmentGrams' => '684.500',
-            ])
-            ->and(StockDocument::count())->toBe(27)
-            ->and(StockDocument::where('actor_source', '!=', ActorSource::Migration->value)->exists())->toBeFalse();
+    it('posts every receipt, draw and anomaly as a migration document', function () {
+        $adjusted = StockDocument::where('type', StockDocumentType::Adjustment->value)->with('entries')->get()
+            ->sum(fn (StockDocument $document): int => abs(Thousandths::parse($document->entries->first()->getRawOriginal('quantity'))));
+
+        expect(StockDocument::count())->toBe(27)
+            ->and(StockDocument::where('actor_source', '!=', ActorSource::Migration->value)->exists())->toBeFalse()
+            ->and(StockDocument::where('type', StockDocumentType::Receipt->value)->count())->toBe(10)
+            ->and(StockDocument::where('type', StockDocumentType::ProductionIssue->value)->count())->toBe(9)
+            ->and(Thousandths::format($adjusted))->toBe('684.500');
     });
 
-    it('leaves every active bag holding size minus draws minus waste, never below zero', function () {
-        foreach (Bag::all() as $bag) {
-            $expected = max(0, $bag->size - $bag->ingredients->sum('amount') - max(0, $bag->trashed));
-
-            expect(internalStockOf($bag))->toBe(Thousandths::format(Thousandths::parse((float) $expected)), "bag #{$bag->id}");
-        }
-
+    it('leaves each active container holding size minus draws minus waste, never below zero', function () {
         expect(internalStockOf($this->normal))->toBe('800.250')
-            ->and(internalStockOf($this->partlyWasted))->toBe('400.000');
+            ->and(internalStockOf($this->partlyWasted))->toBe('400.000')
+            ->and(internalStockOf($this->drifted))->toBe('0.000')
+            ->and(internalStockOf($this->unattributed))->toBe('0.000')
+            ->and(internalStockOf($this->held))->toBe('2000.000');
     });
 
-    it('matches the canonical herb stock for every herb without an overdrawn sibling', function () {
-        foreach (Herb::where('id', '!=', $this->materialH->id)->get() as $herb) {
-            expect(internalStockOfHerb($herb))->toBe(HerbStock::forBags($herb->bags), $herb->name);
-        }
-    });
-
-    it('does not net an overdrawn bag against its healthy sibling', function () {
-        // HerbStock sums per-bag remainders, so the -30 g of the overdrawn bag
-        // eats into its sibling; the ledger books the overdraw as an adjustment
-        // and keeps the sibling's 500 g whole.
-        expect(HerbStock::forBags($this->materialH->bags))->toBe(470.0)
-            ->and(internalStockOfHerb($this->materialH))->toBe(500.0)
+    it('keeps a healthy container whole next to an overdrawn sibling', function () {
+        // The legacy per-material sum let the overdrawn container's -30 g eat
+        // into its sibling (470 g); the ledger books the overdraw as an
+        // adjustment and keeps the sibling's 500 g whole.
+        expect(app(StockQuery::class)->onHandByItem([$this->materialH['item']])->first()->total())->toBe(500.0)
             ->and(internalStockOf($this->overdrawnSibling))->toBe('0.000');
     });
 
-    it('empties every discarded bag', function () {
-        foreach ([$this->rounded, $this->negativeTrash, $this->rawDeleted] as $bag) {
-            expect(internalStockOf($bag))->toBe('0.000');
+    it('empties every discarded container', function () {
+        foreach ([$this->rounded, $this->negativeTrash, $this->rawDeleted] as $container) {
+            expect(internalStockOf($container))->toBe('0.000');
         }
     });
 
@@ -191,12 +167,12 @@ describe('historical backfill', function () {
         $loss = StockDocument::where('reason', StockMovementReason::DiscardRounding->value)->firstOrFail();
 
         expect($loss->entries->pluck('quantity')->all())->toBe(['-41.500', '41.500'])
-            ->and($loss->note)->toBe("Historical backfill: bag #{$this->rounded->id} legacy trashed 42 g exceeded the remaining 41.500 g");
+            ->and($loss->note)->toBe("Historical backfill: container #{$this->rounded} legacy trashed 42 g exceeded the remaining 41.500 g");
     });
 
     it('dates each movement by its legacy event', function () {
         $dates = StockDocument::query()
-            ->whereHas('entries', fn ($query) => $query->where('bag_id', $this->drifted->id))
+            ->whereHas('entries', fn ($query) => $query->where('container_id', $this->drifted))
             ->orderBy('id')
             ->get()
             ->map(fn (StockDocument $document): string => $document->occurred_at->toDateString())
@@ -208,33 +184,22 @@ describe('historical backfill', function () {
     });
 
     it('receives an unreleased, untouched lot into quarantine', function () {
-        $balance = StockBalance::where('bag_id', $this->held->id)->sole();
+        $balance = StockBalance::where('container_id', $this->held)->sole();
 
         expect($balance->location->code->value)->toBe('quarantine')
             ->and($balance->quantity_on_hand)->toBe('2000.000');
     });
 
-    it('links consumptions to their bottle positions', function () {
-        $issue = StockDocument::where('type', StockDocumentType::ProductionIssue->value)->orderBy('id')->firstOrFail();
-
-        expect($issue->reference)->toBeInstanceOf(BottlePosition::class)
-            ->and($issue->reference->ingredients->pluck('bag_id')->all())->toBe([$this->normal->id]);
-    });
-
     it('does nothing when run again', function () {
         $documents = StockDocument::count();
 
-        $again = app(BackfillHistoricalLedger::class)->run();
+        (require database_path('migrations/'.LEDGER_BACKFILL.'.php'))->up();
 
-        expect($again->alreadyBackfilled)->toBeTrue()
-            ->and($again->bagsProcessed)->toBe(0)
-            ->and(StockDocument::count())->toBe($documents);
+        expect(StockDocument::count())->toBe($documents);
     });
-});
 
-describe('rolling the backfill migration back', function () {
-    it('removes the migration documents and rebuilds empty balances', function () {
-        $migration = require database_path('migrations/2026_12_04_190158_backfill_historical_stock_ledger.php');
+    it('removes its documents and rebuilds empty balances on rollback', function () {
+        $migration = require database_path('migrations/'.LEDGER_BACKFILL.'.php');
 
         $migration->down();
 
@@ -247,5 +212,33 @@ describe('rolling the backfill migration back', function () {
 
         expect(StockDocument::count())->toBe(27)
             ->and(app(InventoryLedger::class)->reconcile())->toBe([]);
+    });
+});
+
+describe('after the legacy schema is retired', function () {
+    beforeEach(function () {
+        runMigrationsBetween('2026_12_05_100300_backfill_historical_production_batches', '2026_12_05_100400_retire_legacy_inventory_and_bottling_schema');
+    });
+
+    it('relinks each historical draw to the production batch it became', function () {
+        $issue = StockDocument::where('type', StockDocumentType::ProductionIssue->value)->orderBy('id')->firstOrFail();
+
+        expect($issue->reference)->toBeInstanceOf(ProductionBatch::class)
+            ->and($issue->reference->allocations->pluck('container_id')->all())->toBe([$this->normal])
+            ->and(StockDocument::where('reference_type', 'App\\Models\\BottlePosition')->exists())->toBeFalse();
+    });
+
+    it('keeps the stock it booked, read from the canonical containers', function () {
+        expect(app(StockQuery::class)->containerBreakdown([$this->normal, $this->partlyWasted])->map->toArray()->all())->toBe([
+            $this->normal => ['total' => 1000.0, 'trashed' => 0.0, 'used' => 199.75, 'free' => 800.25],
+            $this->partlyWasted => ['total' => 500.0, 'trashed' => 100.0, 'used' => 0.0, 'free' => 400.0],
+        ]);
+    });
+
+    it('closes the discarded containers', function () {
+        expect(StockContainer::query()->find($this->rounded)->status->value)->toBe('closed')
+            ->and(StockContainer::query()->find($this->negativeTrash)->status->value)->toBe('empty')
+            ->and(StockContainer::query()->find($this->rawDeleted)->status->value)->toBe('empty')
+            ->and(StockContainer::query()->find($this->normal)->isOpen())->toBeTrue();
     });
 });

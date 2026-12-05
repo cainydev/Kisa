@@ -15,11 +15,11 @@ use App\Domain\Stock\Enums\StockMovementReason;
 use App\Domain\Stock\Exceptions\InsufficientStockException;
 use App\Domain\Stock\Models\Lot;
 use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
 use App\Domain\Stock\Models\StockLedgerEntry;
 use App\Domain\Stock\Models\StockLocation;
 use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -73,7 +73,7 @@ class InventoryLedger
                         'location_id' => $location->id,
                         'item_id' => $line['item']->id,
                         'lot_id' => $line['lotId'],
-                        'bag_id' => $line['bagId'],
+                        'container_id' => $line['containerId'],
                         'quantity' => Thousandths::format($quantity),
                         'occurred_at' => $draft->occurredAt,
                         'created_at' => $now,
@@ -138,7 +138,7 @@ class InventoryLedger
                         fromLocationId: $in->location_id,
                         toLocationId: $out->location_id,
                         lotId: $in->lot_id,
-                        bagId: $in->bag_id,
+                        containerId: $in->container_id,
                     );
                 })
                 ->values()
@@ -187,12 +187,12 @@ class InventoryLedger
         $ledger = DB::table('stock_ledger_entries')
             ->join('stock_locations', 'stock_locations.id', '=', 'stock_ledger_entries.location_id')
             ->where('stock_locations.type', LocationType::Internal->value)
-            ->groupBy('location_id', 'item_id', 'lot_id', 'bag_id')
-            ->select('location_id', 'item_id', 'lot_id', 'bag_id')
+            ->groupBy('location_id', 'item_id', 'lot_id', 'container_id')
+            ->select('location_id', 'item_id', 'lot_id', 'container_id')
             ->selectRaw('SUM(quantity) as total')
             ->get()
             ->mapWithKeys(fn (object $row): array => [
-                StockBalance::makeKey($row->location_id, $row->item_id, $row->lot_id, $row->bag_id) => Thousandths::parse($row->total ?? 0),
+                StockBalance::makeKey($row->location_id, $row->item_id, $row->lot_id, $row->container_id) => Thousandths::parse($row->total ?? 0),
             ]);
 
         $balances = DB::table('stock_balances')
@@ -220,7 +220,7 @@ class InventoryLedger
     /**
      * Validate the draft and resolve each line's models.
      *
-     * @return list<array{item: Item, from: StockLocation, to: StockLocation, lotId: ?int, bagId: ?int, quantity: int}>
+     * @return list<array{item: Item, from: StockLocation, to: StockLocation, lotId: ?int, containerId: ?int, quantity: int}>
      */
     private function validatedLines(StockDocumentDraft $draft): array
     {
@@ -239,9 +239,9 @@ class InventoryLedger
             ->keyBy('id');
         $items = Item::query()->whereKey($lines->pluck('itemId')->unique())->get()->keyBy('id');
         $lots = Lot::query()->whereKey($lines->pluck('lotId')->filter()->unique())->get()->keyBy('id');
-        $bags = Bag::withTrashed()->whereKey($lines->pluck('bagId')->filter()->unique())->get()->keyBy('id');
+        $containers = StockContainer::query()->whereKey($lines->pluck('containerId')->filter()->unique())->get()->keyBy('id');
 
-        return $lines->map(function (StockTransferLine $line, int $index) use ($draft, $locations, $items, $lots, $bags): array {
+        return $lines->map(function (StockTransferLine $line, int $index) use ($draft, $locations, $items, $lots, $containers): array {
             $number = $index + 1;
             $quantity = Thousandths::parse($line->quantity);
 
@@ -280,13 +280,13 @@ class InventoryLedger
                 throw new DomainException("Line {$number}: item #{$item->id} is lot-tracked and needs a lot.");
             }
 
-            $bag = $line->bagId !== null ? $bags->get($line->bagId) : null;
+            $container = $line->containerId !== null ? $containers->get($line->containerId) : null;
 
-            if ($line->bagId !== null && ($bag === null || $bag->lot_id !== $line->lotId)) {
-                throw new DomainException("Line {$number}: container #{$line->bagId} does not belong to lot #{$line->lotId}.");
+            if ($line->containerId !== null && ($container === null || $container->lot_id !== $line->lotId)) {
+                throw new DomainException("Line {$number}: container #{$line->containerId} does not belong to lot #{$line->lotId}.");
             }
 
-            if ($item->is_container_tracked && $bag === null) {
+            if ($item->is_container_tracked && $container === null) {
                 throw new DomainException("Line {$number}: item #{$item->id} is tracked per container and needs a container.");
             }
 
@@ -302,7 +302,7 @@ class InventoryLedger
                 'from' => $from,
                 'to' => $to,
                 'lotId' => $line->lotId,
-                'bagId' => $line->bagId,
+                'containerId' => $line->containerId,
                 'quantity' => $quantity,
             ];
         })->all();
@@ -312,8 +312,8 @@ class InventoryLedger
      * Net change per internal balance, keyed and sorted by balance key so
      * every posting locks rows in the same order.
      *
-     * @param  list<array{item: Item, from: StockLocation, to: StockLocation, lotId: ?int, bagId: ?int, quantity: int}>  $lines
-     * @return array<string, array{location: StockLocation, itemId: int, lotId: ?int, bagId: ?int, delta: int}>
+     * @param  list<array{item: Item, from: StockLocation, to: StockLocation, lotId: ?int, containerId: ?int, quantity: int}>  $lines
+     * @return array<string, array{location: StockLocation, itemId: int, lotId: ?int, containerId: ?int, delta: int}>
      */
     private function balanceDeltas(array $lines): array
     {
@@ -325,12 +325,12 @@ class InventoryLedger
                     continue;
                 }
 
-                $key = StockBalance::makeKey($location->id, $line['item']->id, $line['lotId'], $line['bagId']);
+                $key = StockBalance::makeKey($location->id, $line['item']->id, $line['lotId'], $line['containerId']);
                 $deltas[$key] ??= [
                     'location' => $location,
                     'itemId' => $line['item']->id,
                     'lotId' => $line['lotId'],
-                    'bagId' => $line['bagId'],
+                    'containerId' => $line['containerId'],
                     'delta' => 0,
                 ];
                 $deltas[$key]['delta'] += $quantity;
@@ -346,7 +346,7 @@ class InventoryLedger
      * Make sure every affected balance row exists, then lock them all in key
      * order.
      *
-     * @param  array<string, array{location: StockLocation, itemId: int, lotId: ?int, bagId: ?int, delta: int}>  $deltas
+     * @param  array<string, array{location: StockLocation, itemId: int, lotId: ?int, containerId: ?int, delta: int}>  $deltas
      * @return Collection<string, StockBalance>
      */
     private function lockBalances(array $deltas): Collection
@@ -362,7 +362,7 @@ class InventoryLedger
             'location_id' => $delta['location']->id,
             'item_id' => $delta['itemId'],
             'lot_id' => $delta['lotId'],
-            'bag_id' => $delta['bagId'],
+            'container_id' => $delta['containerId'],
             'quantity_on_hand' => '0.000',
             'updated_at' => $now,
         ], array_keys($deltas), $deltas));
@@ -376,7 +376,7 @@ class InventoryLedger
     }
 
     /**
-     * @param  array<string, array{location: StockLocation, itemId: int, lotId: ?int, bagId: ?int, delta: int}>  $deltas
+     * @param  array<string, array{location: StockLocation, itemId: int, lotId: ?int, containerId: ?int, delta: int}>  $deltas
      * @param  Collection<string, StockBalance>  $balances
      */
     private function assertSufficientStock(array $deltas, Collection $balances): void
@@ -389,7 +389,7 @@ class InventoryLedger
                     itemId: $delta['itemId'],
                     locationCode: $delta['location']->code->value,
                     lotId: $delta['lotId'],
-                    bagId: $delta['bagId'],
+                    containerId: $delta['containerId'],
                     available: Thousandths::format($onHand),
                     requested: Thousandths::format(-$delta['delta']),
                 );

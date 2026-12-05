@@ -2,45 +2,53 @@
 
 namespace App\Services\Stats;
 
-use App\Models\Herb;
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Reporting\Models\ItemForecast;
+use App\Domain\Stock\Services\StockQuery;
 use App\Models\Variant;
-use App\Support\Stats\HerbStats;
-use App\Support\Stats\VariantStats;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 
 /**
- * Answers "what runs out within N days", the projection several tools and
- * widgets each used to re-derive from the persisted stats. Entities without a
- * projected depletion date (no usage/sales history) are excluded; the rest are
- * returned ordered by how soon they deplete.
+ * Answers "what runs out within N days" from the nightly usage rates and the
+ * live stock: raw materials from stock_balances, finished goods from the
+ * variant stock synced from Billbee. Entities without usage never deplete and
+ * are left out; the rest come ordered by how soon they run out.
  */
 class DepletionForecast
 {
-    public function __construct(private OpenOrderReservations $reservations) {}
+    public function __construct(
+        private OpenOrderReservations $reservations,
+        private StockQuery $stock,
+    ) {}
 
     /**
-     * Herbs projected to run out on or before `$withinDays` from now. Grams
-     * already promised to open, not yet bottled orders are taken out of the
-     * stock first (see OpenOrderReservations).
+     * Raw materials projected to run out on or before `$withinDays` from now.
+     * Grams already promised to open, not yet produced orders are taken out of
+     * the stock first (see OpenOrderReservations).
      *
-     * @return Collection<int, array{herb: Herb, stock: float, reserved: float, depletion: CarbonImmutable}>
+     * @return Collection<int, array{item: Item, stock: float, reserved: float, depletion: CarbonImmutable}>
      */
-    public function herbs(int $withinDays = 30): Collection
+    public function materials(int $withinDays = 30): Collection
     {
         $deadline = CarbonImmutable::now()->addDays($withinDays);
-        $reservations = $this->reservations->perHerb();
+        $reservations = $this->reservations->perItem();
+        $items = Item::query()->rawMaterials()->with('defaultSupplier')->get();
+        $stock = $this->stock->onHandByItem($items->modelKeys());
+        $forecasts = ItemForecast::forItems($items->modelKeys());
 
-        return Herb::query()->with('supplier')->get()
-            ->map(function (Herb $herb) use ($reservations): array {
-                $stats = HerbStats::for($herb);
-                $reserved = $reservations->get($herb->id)?->grams ?? 0.0;
+        return $items
+            ->map(function (Item $item) use ($reservations, $stock, $forecasts): array {
+                $live = $stock->get($item->id)?->total() ?? 0.0;
+                $reserved = $reservations->get($item->id)?->grams ?? 0.0;
 
                 return [
-                    'herb' => $herb,
-                    'stock' => $stats->currentStock(),
+                    'item' => $item,
+                    'stock' => $live,
                     'reserved' => $reserved,
-                    'depletion' => $stats->depletionDateWith($reserved),
+                    'depletion' => $forecasts->has($item->id)
+                        ? $forecasts->get($item->id)->depletionDateFor($live, $reserved)
+                        : ($reserved > 0 && $live <= $reserved ? CarbonImmutable::today() : null),
                 ];
             })
             ->filter(fn (array $row) => $row['depletion'] !== null && $row['depletion']->lessThanOrEqualTo($deadline))
@@ -57,16 +65,14 @@ class DepletionForecast
     {
         $deadline = CarbonImmutable::now()->addDays($withinDays);
 
-        return Variant::query()->with('product')->get()
-            ->map(function (Variant $variant): array {
-                $stats = VariantStats::for($variant);
-
-                return [
-                    'variant' => $variant,
-                    'avgDaily' => $stats->averageDailySales(),
-                    'depletion' => $stats->estimatedDepletionDate(),
-                ];
-            })
+        return Variant::query()->with(['product', 'forecast'])->get()
+            ->map(fn (Variant $variant): array => [
+                'variant' => $variant,
+                'avgDaily' => $variant->forecast?->forecast_daily_usage ?? 0.0,
+                'depletion' => $variant->forecast !== null
+                    ? ItemForecast::depletion((float) ($variant->stock ?? 0), $variant->forecast->forecast_daily_usage)
+                    : null,
+            ])
             ->filter(fn (array $row) => $row['depletion'] !== null && $row['depletion']->lessThanOrEqualTo($deadline))
             ->sortBy('depletion')
             ->values();

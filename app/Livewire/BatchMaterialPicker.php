@@ -11,9 +11,10 @@ use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockLocation;
+use App\Domain\Stock\Services\StockQuery;
 use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
 use App\Support\Weight;
 use DomainException;
 use Filament\Notifications\Notification;
@@ -70,7 +71,7 @@ class BatchMaterialPicker extends Component
     public function batch(): ProductionBatch
     {
         return ProductionBatch::query()
-            ->with(['outputs', 'allocations.bag', 'recipeVersion.lines.item.herb'])
+            ->with(['outputs', 'allocations.container', 'recipeVersion.lines.item'])
             ->findOrFail($this->batchId);
     }
 
@@ -106,7 +107,7 @@ class BatchMaterialPicker extends Component
 
                 return [
                     'key' => $line->item_id,
-                    'label' => $line->item->herb?->name ?? "Rohstoff #{$line->item_id}",
+                    'label' => $line->item?->name ?? "Rohstoff #{$line->item_id}",
                     'description' => Weight::exact($required[$line->item_id] ?? 0),
                     'badge' => $this->isEditable() && ($allocated[$line->item_id] ?? 0) > 0 && $missing > PostProductionBatch::TOLERANCE
                         ? 'Noch '.Weight::exact($missing).' offen'
@@ -141,7 +142,7 @@ class BatchMaterialPicker extends Component
     #[Computed]
     public function allocations(): Collection
     {
-        return $this->batch->allocations->where('item_id', $this->itemId)->keyBy('bag_id');
+        return $this->batch->allocations->where('item_id', $this->itemId)->keyBy('container_id');
     }
 
     /**
@@ -160,7 +161,7 @@ class BatchMaterialPicker extends Component
      * warehouse, plus any already picked, fullest first. Once posted, only
      * the containers that were drawn.
      *
-     * @return Collection<int, array{bag: Bag, available: int}>
+     * @return Collection<int, array{container: StockContainer, available: int, trashed: float}>
      */
     #[Computed]
     public function containers(): Collection
@@ -178,19 +179,26 @@ class BatchMaterialPicker extends Component
                     ->where(fn ($stocked) => $stocked
                         ->where('quantity_on_hand', '>', 0)
                         ->whereHas('lot', fn ($lot) => $lot->where('status', LotStatus::Unrestricted->value)))
-                    ->orWhereIn('bag_id', $this->allocations->keys())),
-                fn ($query) => $query->whereIn('bag_id', $this->allocations->keys()),
+                    ->orWhereIn('container_id', $this->allocations->keys())),
+                fn ($query) => $query->whereIn('container_id', $this->allocations->keys()),
             )
             ->get()
             ->mapWithKeys(fn (StockBalance $balance): array => [
-                $balance->bag_id => Thousandths::parse($balance->getRawOriginal('quantity_on_hand')),
+                $balance->container_id => Thousandths::parse($balance->getRawOriginal('quantity_on_hand')),
             ]);
 
-        return Bag::withTrashed()
-            ->with(['herb', 'lot'])
+        $containers = StockContainer::query()
+            ->with(['item', 'lot'])
             ->whereKey($available->keys()->merge($this->allocations->keys())->unique())
-            ->get()
-            ->map(fn (Bag $bag): array => ['bag' => $bag, 'available' => $available->get($bag->id, 0)])
+            ->get();
+        $breakdown = app(StockQuery::class)->containerBreakdown($containers->modelKeys());
+
+        return $containers
+            ->map(fn (StockContainer $container): array => [
+                'container' => $container,
+                'available' => $available->get($container->id, 0),
+                'trashed' => $breakdown->get($container->id)?->trashed ?? 0.0,
+            ])
             ->sortByDesc('available')
             ->values();
     }
@@ -200,7 +208,7 @@ class BatchMaterialPicker extends Component
      * material still needs from it (all of it, if it holds less). When the
      * material is already covered, the click replaces the selection.
      */
-    public function toggle(int $bagId): void
+    public function toggle(int $containerId): void
     {
         if (! $this->isEditable() || $this->itemId === null) {
             return;
@@ -211,8 +219,8 @@ class BatchMaterialPicker extends Component
             'actual' => Thousandths::parse($allocation->getRawOriginal('actual_quantity')),
         ]);
 
-        if ($rows->has($bagId)) {
-            $this->allocate($rows->except($bagId));
+        if ($rows->has($containerId)) {
+            $this->allocate($rows->except($containerId));
 
             return;
         }
@@ -225,7 +233,7 @@ class BatchMaterialPicker extends Component
             $remaining = $required;
         }
 
-        $available = $this->containers->firstWhere('bag.id', $bagId)['available'] ?? 0;
+        $available = $this->containers->firstWhere('container.id', $containerId)['available'] ?? 0;
         $take = min($available, $remaining);
 
         if ($take <= 0) {
@@ -234,30 +242,30 @@ class BatchMaterialPicker extends Component
             return;
         }
 
-        $this->allocate($rows->put($bagId, ['planned' => $take, 'actual' => $take]));
+        $this->allocate($rows->put($containerId, ['planned' => $take, 'actual' => $take]));
     }
 
     /**
      * Figures for a container's amount bar, in grams: wasted, used elsewhere,
      * drawn by this mix, and still free after this mix.
      *
-     * @param  array{bag: Bag, available: int}  $row
+     * @param  array{container: StockContainer, available: int, trashed: float}  $row
      * @return array{total: float, trashed: float, used: float, draw: float, free: float}
      */
     public function barFor(array $row): array
     {
-        $bag = $row['bag'];
+        $container = $row['container'];
         $available = $row['available'] / Thousandths::SCALE;
-        $allocation = $this->allocations->get($bag->id);
+        $allocation = $this->allocations->get($container->id);
         $draw = $allocation !== null && $this->isEditable()
             ? min($available, Thousandths::parse($allocation->getRawOriginal('actual_quantity')) / Thousandths::SCALE)
             : 0.0;
-        $trashed = (float) max(0, $bag->trashed);
+        $trashed = $row['trashed'];
 
         return [
-            'total' => (float) $bag->size,
+            'total' => (float) $container->initialGrams(),
             'trashed' => $trashed,
-            'used' => max(0, $bag->size - $trashed - $available),
+            'used' => max(0, $container->initialGrams() - $trashed - $available),
             'draw' => $draw,
             'free' => max(0, $available - $draw),
         ];
@@ -266,9 +274,9 @@ class BatchMaterialPicker extends Component
     /**
      * Record the actually weighed quantity of a picked container.
      */
-    public function weigh(int $bagId, string|int|float|null $grams): void
+    public function weigh(int $containerId, string|int|float|null $grams): void
     {
-        if (! $this->isEditable() || ! $this->allocations->has($bagId) || blank($grams)) {
+        if (! $this->isEditable() || ! $this->allocations->has($containerId) || blank($grams)) {
             return;
         }
 
@@ -278,7 +286,7 @@ class BatchMaterialPicker extends Component
         ]);
 
         $actual = Thousandths::parse(str_replace(',', '.', (string) $grams));
-        $this->allocate($rows->put($bagId, [...$rows->get($bagId), 'actual' => $actual]));
+        $this->allocate($rows->put($containerId, [...$rows->get($containerId), 'actual' => $actual]));
     }
 
     public function previousMaterial(): void
@@ -352,8 +360,8 @@ class BatchMaterialPicker extends Component
             app(AllocateContainersToBatch::class)->execute(
                 $this->batch,
                 $this->itemId,
-                $rows->map(fn (array $row, int $bagId): AllocationInput => new AllocationInput(
-                    $bagId,
+                $rows->map(fn (array $row, int $containerId): AllocationInput => new AllocationInput(
+                    $containerId,
                     Thousandths::format($row['planned']),
                     Thousandths::format($row['actual']),
                 ))->values()->all(),
@@ -403,14 +411,14 @@ class BatchMaterialPicker extends Component
         $containers = [];
 
         foreach ($this->containers as $row) {
-            $bag = $row['bag'];
+            $container = $row['container'];
             $availableGrams = $row['available'] / Thousandths::SCALE;
-            $trashed = (float) max(0, $bag->trashed);
+            $trashed = $row['trashed'];
 
-            $containers[(string) $bag->id] = [
-                'total' => (float) $bag->size,
+            $containers[(string) $container->id] = [
+                'total' => (float) $container->initialGrams(),
                 'trashed' => $trashed,
-                'used' => max(0.0, $bag->size - $trashed - $availableGrams),
+                'used' => max(0.0, $container->initialGrams() - $trashed - $availableGrams),
                 'available' => $availableGrams,
                 'availableT' => $row['available'],
             ];
@@ -418,8 +426,8 @@ class BatchMaterialPicker extends Component
 
         $draws = [];
 
-        foreach ($this->allocations as $bagId => $allocation) {
-            $draws[(string) $bagId] = Thousandths::parse($allocation->getRawOriginal('actual_quantity'));
+        foreach ($this->allocations as $containerId => $allocation) {
+            $draws[(string) $containerId] = Thousandths::parse($allocation->getRawOriginal('actual_quantity'));
         }
 
         return [

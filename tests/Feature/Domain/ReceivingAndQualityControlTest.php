@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Catalog\Models\Item;
 use App\Domain\Stock\Actions\AddContainersToDelivery;
 use App\Domain\Stock\Actions\ApproveDeliveryInspection;
 use App\Domain\Stock\Actions\BlockLot;
@@ -12,13 +13,12 @@ use App\Domain\Stock\DTOs\StockTransferLine;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Enums\StockDocumentType;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
 use App\Domain\Stock\Services\InventoryLedger;
-use App\Models\Bag;
 use App\Models\BioInspector;
 use App\Models\Certificate;
 use App\Models\Delivery;
-use App\Models\Herb;
 use App\Models\Supplier;
 use Carbon\CarbonImmutable;
 
@@ -53,45 +53,45 @@ function certifySupplier(Supplier $supplier, string $number, string $from, strin
     ]);
 }
 
-function containerInput(Herb $herb, string $charge, int|string $grams = 1000): ReceivedContainerInput
+function containerInput(Item $material, string $charge, int|string $grams = 1000): ReceivedContainerInput
 {
-    return new ReceivedContainerInput(itemId: $herb->item_id, charge: $charge, quantity: $grams, specification: 'geschnitten');
+    return new ReceivedContainerInput(itemId: $material->id, charge: $charge, quantity: $grams, specification: 'geschnitten');
 }
 
 /**
- * @param  list<ReceivedContainerInput>  $bags
+ * @param  list<ReceivedContainerInput>  $containers
  */
-function receiveGoods(Supplier $supplier, bool $approved, array $bags = [], string $date = '2026-11-02'): Delivery
+function receiveGoods(Supplier $supplier, bool $approved, array $containers = [], string $date = '2026-11-02'): Delivery
 {
     return app(ReceiveDelivery::class)->execute(
         supplierId: $supplier->id,
         deliveredDate: CarbonImmutable::parse($date),
         bioInspection: ['approved' => $approved, 'date' => $date],
-        bags: $bags,
+        containers: $containers,
         recipientUserId: operatorUser()->id,
         actor: operatorUser(),
     );
 }
 
-function containerOfCharge(Delivery $delivery, string $charge): Bag
+function containerOfCharge(Delivery $delivery, string $charge): StockContainer
 {
-    return Bag::withTrashed()->where('delivery_id', $delivery->id)->where('charge', $charge)->firstOrFail();
+    return StockContainer::query()->where('delivery_id', $delivery->id)->where('charge', $charge)->firstOrFail();
 }
 
-function issueFromWarehouse(Bag $bag, int $grams): StockDocument
+function issueFromWarehouse(StockContainer $bag, int $grams): StockDocument
 {
     return app(InventoryLedger::class)->post(new StockDocumentDraft(
         type: StockDocumentType::ProductionIssue,
         occurredAt: now(),
         lines: [new StockTransferLine(
-            $bag->herb->item_id, $grams, locationId(LocationCode::Warehouse), locationId(LocationCode::Production), $bag->lot_id, $bag->id,
+            $bag->item_id, $grams, locationId(LocationCode::Warehouse), locationId(LocationCode::Production), $bag->lot_id, $bag->id,
         )],
     ));
 }
 
 describe('receiving a delivery', function () {
     it('receives a released delivery into the warehouse with one receipt', function () {
-        $delivery = receiveGoods($this->alpha, approved: true, bags: [
+        $delivery = receiveGoods($this->alpha, approved: true, containers: [
             containerInput($this->materialA, ' K-1 ', 1000),
             containerInput($this->materialB, 'M-1', 500),
         ]);
@@ -99,11 +99,11 @@ describe('receiving a delivery', function () {
         $materialA = containerOfCharge($delivery, 'K-1');
         $receipt = StockDocument::sole();
 
-        expect($delivery->bags)->toHaveCount(2)
+        expect($delivery->containers)->toHaveCount(2)
             ->and($delivery->user_id)->toBe(operatorUser()->id)
             ->and($materialA->lot->status)->toBe(LotStatus::Unrestricted)
             ->and($materialA->lot->supplier_lot_number)->toBe('K-1')
-            ->and($materialA->size)->toBe(1000)
+            ->and($materialA->initial_quantity)->toBe('1000.000')
             ->and($materialA->bestbefore->toDateString())->toBe('2028-12-04')
             ->and($receipt->type)->toBe(StockDocumentType::Receipt)
             ->and($receipt->occurred_at->toDateString())->toBe('2026-11-02')
@@ -115,7 +115,7 @@ describe('receiving a delivery', function () {
     });
 
     it('freezes the supplier certificate onto the delivery', function () {
-        $delivery = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-1')]);
+        $delivery = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-1')]);
 
         expect($delivery->certificateSummary()['certificate_number'])->toBe('CERT-2026-A')
             ->and($delivery->frozenOekoCode())->toBe('DE-ÖKO-039');
@@ -124,13 +124,13 @@ describe('receiving a delivery', function () {
     it('records a delivery without containers and posts nothing', function () {
         $delivery = receiveGoods($this->alpha, approved: false);
 
-        expect($delivery->bags)->toBeEmpty()
+        expect($delivery->containers)->toBeEmpty()
             ->and(StockDocument::count())->toBe(0)
             ->and($delivery->certificateSummary())->not->toBeNull();
     });
 
     it('holds an unreleased delivery in quarantine where it cannot be consumed', function () {
-        $delivery = receiveGoods($this->alpha, approved: false, bags: [containerInput($this->materialA, 'K-1')]);
+        $delivery = receiveGoods($this->alpha, approved: false, containers: [containerInput($this->materialA, 'K-1')]);
         $bag = containerOfCharge($delivery, 'K-1');
 
         expect($bag->lot->status)->toBe(LotStatus::QualityInspection)
@@ -139,13 +139,13 @@ describe('receiving a delivery', function () {
             ->and(fn () => issueFromWarehouse($bag, 10))->toThrow(DomainException::class, 'cannot be consumed');
     });
 
-    it('rejects containers without charge, weight or whole grams before writing anything', function (Closure $bags, string $message) {
+    it('rejects containers without charge, weight or whole grams before writing anything', function (Closure $containers, string $message) {
         $delivery = receiveGoods($this->alpha, approved: true);
 
-        expect(fn () => app(AddContainersToDelivery::class)->execute($delivery, $bags()))
+        expect(fn () => app(AddContainersToDelivery::class)->execute($delivery, $containers()))
             ->toThrow(DomainException::class, $message);
 
-        expect(Bag::count())->toBe(0)
+        expect(StockContainer::count())->toBe(0)
             ->and(StockDocument::count())->toBe(0);
     })->with([
         'no containers' => [fn () => [], 'keine Gebinde'],
@@ -159,10 +159,10 @@ describe('adding containers to a delivery', function () {
     it('receives into the warehouse when the delivery is released', function () {
         $delivery = receiveGoods($this->alpha, approved: true);
 
-        $bags = app(AddContainersToDelivery::class)->execute($delivery, [containerInput($this->materialA, 'K-2', 2000)]);
+        $containers = app(AddContainersToDelivery::class)->execute($delivery, [containerInput($this->materialA, 'K-2', 2000)]);
 
-        expect($bags)->toHaveCount(1)
-            ->and(containerOnHand($bags->first()))->toBe('2000.000');
+        expect($containers)->toHaveCount(1)
+            ->and(containerOnHand($containers->first()))->toBe('2000.000');
     });
 
     it('receives into quarantine when the delivery is not released', function () {
@@ -174,10 +174,10 @@ describe('adding containers to a delivery', function () {
     });
 
     it('keeps a blocked lot in quarantine even on a released delivery', function () {
-        $first = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-3')]);
+        $first = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-3')]);
         app(BlockLot::class)->execute(containerOfCharge($first, 'K-3')->lot, 'Schädlingsbefall');
 
-        $later = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-3', 500)], date: '2026-11-20');
+        $later = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-3', 500)], date: '2026-11-20');
         $bag = containerOfCharge($later, 'K-3');
 
         expect($bag->lot->status)->toBe(LotStatus::Blocked)
@@ -188,7 +188,7 @@ describe('adding containers to a delivery', function () {
 
 describe('approving the inbound inspection', function () {
     it('releases the lots and moves the delivery from quarantine to the warehouse', function () {
-        $delivery = receiveGoods($this->alpha, approved: false, bags: [
+        $delivery = receiveGoods($this->alpha, approved: false, containers: [
             containerInput($this->materialA, 'K-1'),
             containerInput($this->materialB, 'M-1', 400),
         ]);
@@ -208,7 +208,7 @@ describe('approving the inbound inspection', function () {
     });
 
     it('leaves a blocked lot in quarantine', function () {
-        $delivery = receiveGoods($this->alpha, approved: false, bags: [
+        $delivery = receiveGoods($this->alpha, approved: false, containers: [
             containerInput($this->materialA, 'K-1'),
             containerInput($this->materialB, 'M-1'),
         ]);
@@ -232,7 +232,7 @@ describe('approving the inbound inspection', function () {
 
 describe('updating a delivery', function () {
     it('refuses to change the supplier once containers were received', function () {
-        $delivery = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-1')]);
+        $delivery = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-1')]);
 
         expect(fn () => app(UpdateDelivery::class)->execute($delivery, ['supplier_id' => $this->other->id]))
             ->toThrow(DomainException::class, 'Der Lieferant kann nicht geändert werden');
@@ -271,7 +271,7 @@ describe('updating a delivery', function () {
     });
 
     it('releases the goods when the inspection is approved', function () {
-        $delivery = receiveGoods($this->alpha, approved: false, bags: [containerInput($this->materialA, 'K-1')]);
+        $delivery = receiveGoods($this->alpha, approved: false, containers: [containerInput($this->materialA, 'K-1')]);
 
         app(UpdateDelivery::class)->execute($delivery, ['bio_inspection' => ['approved' => true, 'damaged' => false]], operatorUser());
 
@@ -282,7 +282,7 @@ describe('updating a delivery', function () {
     });
 
     it('does not release again when an approved delivery is saved', function () {
-        $delivery = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-1')]);
+        $delivery = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-1')]);
 
         app(UpdateDelivery::class)->execute($delivery, ['bio_inspection' => ['approved' => true, 'notes' => 'ok']]);
 
@@ -292,8 +292,8 @@ describe('updating a delivery', function () {
 
 describe('blocking and releasing a lot', function () {
     beforeEach(function () {
-        $this->first = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-1')]);
-        $this->second = receiveGoods($this->alpha, approved: true, bags: [containerInput($this->materialA, 'K-1', 600)], date: '2026-11-15');
+        $this->first = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-1')]);
+        $this->second = receiveGoods($this->alpha, approved: true, containers: [containerInput($this->materialA, 'K-1', 600)], date: '2026-11-15');
         $this->lot = containerOfCharge($this->first, 'K-1')->lot;
     });
 

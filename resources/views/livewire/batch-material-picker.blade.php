@@ -183,16 +183,16 @@
                     <x-table.body>
                         @forelse ($this->containers as $row)
                             @php
-                                $bag = $row['bag'];
-                                $allocation = $this->allocations->get($bag->id);
+                                $container = $row['container'];
+                                $allocation = $this->allocations->get($container->id);
                                 $bar = $this->barFor($row);
-                                $mhdExpired = $bag->bestbefore->isPast();
-                                $mhdTooltip = ($mhdExpired ? 'MHD abgelaufen: ' : 'MHD: ').$bag->bestbefore->format('d.m.Y');
+                                $mhdExpired = $container->bestbefore->isPast();
+                                $mhdTooltip = ($mhdExpired ? 'MHD abgelaufen: ' : 'MHD: ').$container->bestbefore->format('d.m.Y');
                             @endphp
                             <x-table.tr
-                                wire:key="container-{{ $itemId }}-{{ $bag->id }}-{{ $this->isEditable() ? 'edit' : 'view' }}"
-                                :x-on:click="$this->isEditable() ? 'pick('.$bag->id.')' : null"
-                                x-bind:class="picked({{ $bag->id }}) && 'is-picked'"
+                                wire:key="container-{{ $itemId }}-{{ $container->id }}-{{ $this->isEditable() ? 'edit' : 'view' }}"
+                                :x-on:click="$this->isEditable() ? 'pick('.$container->id.')' : null"
+                                x-bind:class="picked({{ $container->id }}) && 'is-picked'"
                                 @class([
                                     'kisa-picker-row transition-colors duration-150',
                                     'cursor-pointer select-none hover:bg-gray-50/80 dark:hover:bg-white/[0.03]' => $this->isEditable(),
@@ -202,16 +202,16 @@
                                         <input type="checkbox"
                                                class="fi-checkbox-input pointer-events-none"
                                                tabindex="-1"
-                                               aria-label="Gebinde {{ $bag->charge }} auswählen"
-                                               x-bind:checked="picked({{ $bag->id }})"
+                                               aria-label="Gebinde {{ $container->charge }} auswählen"
+                                               x-bind:checked="picked({{ $container->id }})"
                                                @checked($allocation !== null)>
                                     </div>
                                 </x-table.td>
                                 <x-table.td class="align-middle">
                                     <div class="fi-ta-text grid min-w-36 gap-y-0.5 px-3 py-3.5 whitespace-nowrap">
-                                        <span class="text-sm font-semibold text-gray-950 dark:text-white">{{ $bag->herb->name }}</span>
-                                        @if (filled($bag->specification))
-                                            <span class="text-xs text-gray-500 dark:text-gray-400">{{ $bag->specification }}</span>
+                                        <span class="text-sm font-semibold text-gray-950 dark:text-white">{{ $container->item?->name }}</span>
+                                        @if (filled($container->specification))
+                                            <span class="text-xs text-gray-500 dark:text-gray-400">{{ $container->specification }}</span>
                                         @endif
                                     </div>
                                 </x-table.td>
@@ -227,7 +227,7 @@
                                 <x-table.td class="align-middle">
                                     <div class="fi-ta-text flex items-center px-2 py-3.5 min-w-max">
                                         <x-filament::badge icon="heroicon-s-hashtag" class="tabular-nums">
-                                            {{ $bag->charge }}
+                                            {{ $container->charge }}
                                         </x-filament::badge>
                                     </div>
                                 </x-table.td>
@@ -237,15 +237,15 @@
                                                             :used="$bar['used']"
                                                             :draw="$bar['draw']"
                                                             :free="$bar['free']"
-                                                            :reactive-source="'barData('.$bag->id.')'"/>
+                                                            :reactive-source="'barData('.$container->id.')'"/>
                                 </x-table.td>
                                 <x-table.td class="align-middle">
                                     {{-- Always present, so picking never shifts the table; muted until picked. --}}
-                                    <div class="w-40 px-3 py-3.5" x-on:click="picked({{ $bag->id }}) && $event.stopPropagation()">
+                                    <div class="w-40 px-3 py-3.5" x-on:click="picked({{ $container->id }}) && $event.stopPropagation()">
                                         @if ($this->isEditable())
                                             <x-filament::input.wrapper suffix="g"
                                                                        :disabled="$allocation === null"
-                                                                       x-bind:class="! picked({{ $bag->id }}) && 'opacity-45'"
+                                                                       x-bind:class="! picked({{ $container->id }}) && 'opacity-45'"
                                                                        class="transition-opacity duration-150">
                                                 <x-filament::input
                                                     type="text"
@@ -254,12 +254,12 @@
                                                     class="tabular-nums"
                                                     :value="$allocation ? $this->inputValue($allocation) : ''"
                                                     :disabled="$allocation === null"
-                                                    x-bind:disabled="! picked({{ $bag->id }})"
-                                                    x-effect="if ($el !== document.activeElement) { $el.value = inputFor({{ $bag->id }}); }"
+                                                    x-bind:disabled="! picked({{ $container->id }})"
+                                                    x-effect="if ($el !== document.activeElement) { $el.value = inputFor({{ $container->id }}); }"
                                                     x-on:focus="$el.select()"
                                                     x-on:keydown.enter="$el.blur()"
-                                                    x-on:keydown.escape="$el.value = inputFor({{ $bag->id }}); $el.blur()"
-                                                    x-on:change="weigh({{ $bag->id }}, $event.target.value, $event.target)"/>
+                                                    x-on:keydown.escape="$el.value = inputFor({{ $container->id }}); $el.blur()"
+                                                    x-on:change="weigh({{ $container->id }}, $event.target.value, $event.target)"/>
                                             </x-filament::input.wrapper>
                                         @elseif ($allocation !== null)
                                             <x-filament::badge color="success" class="tabular-nums">
@@ -275,7 +275,7 @@
                                             icon="heroicon-s-arrow-top-right-on-square"
                                             color="gray"
                                             tooltip="Gebinde öffnen"
-                                            :href="route('filament.admin.resources.bags.edit', $bag->id)"/>
+                                            :href="route('filament.admin.resources.containers.edit', $container->id)"/>
                                     </div>
                                 </x-table.td>
                             </x-table.tr>
@@ -303,7 +303,7 @@
                         <span class="hidden sm:inline">Zurück</span>
                     </x-filament::button>
 
-                    <x-bag-amount-bar-legend :with-draw="$this->isEditable()"/>
+                    <x-container-amount-bar-legend :with-draw="$this->isEditable()"/>
 
                     <x-filament::button
                         :color="$this->isEditable() && $this->isCurrentMaterialCompleted() ? 'primary' : 'gray'"

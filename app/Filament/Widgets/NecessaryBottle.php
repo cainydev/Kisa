@@ -119,7 +119,8 @@ class NecessaryBottle extends Widget implements HasActions, HasSchemas, HasTable
                 TextColumn::make('stock')
                     ->icon('billbee')
                     ->iconPosition(IconPosition::After)
-                    ->label('Lagerbestand'),
+                    ->label('Lagerbestand')
+                    ->description(fn (array $record): ?string => ($record['in_flight'] ?? 0) > 0 ? "+{$record['in_flight']} in Arbeit" : null),
                 TextColumn::make('min_needed_quantity')
                     ->label('Benötigte Menge'),
                 TextColumn::make('order_references')
@@ -135,7 +136,7 @@ class NecessaryBottle extends Widget implements HasActions, HasSchemas, HasTable
                     ->action(function () {
                         $records = $this->table->getRecords();
                         if ($records->isEmpty()) {
-                            Notification::warning()
+                            Notification::make()->warning()
                                 ->title('Keine Positionen vorhanden.')
                                 ->send();
                             throw new Halt;
@@ -148,7 +149,7 @@ class NecessaryBottle extends Widget implements HasActions, HasSchemas, HasTable
                     ->label('Abfüllung erstellen mit Auswahl')
                     ->action(function (Collection $records) {
                         if ($records->isEmpty()) {
-                            Notification::warning()
+                            Notification::make()->warning()
                                 ->title('Keine Varianten ausgewählt.')
                                 ->send();
                             throw new Halt;

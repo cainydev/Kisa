@@ -18,7 +18,7 @@ use App\Models\Product;
  *                   `{percentage}% name`; a `*…` footnote line is
  *                   rendered separately
  *
- * Two passes: classify every herb, then format. We can only know whether
+ * Two passes: classify every material, then format. We can only know whether
  * to emit asterisks on bio entries after we've checked if any non-bio
  * entries exist.
  */
@@ -42,16 +42,16 @@ class IngredientList
         if (! $product) {
             return new self('', false, false, 0.0);
         }
-        $herbs = $product->herbs()->orderByPivot('percentage', 'desc')->orderBy('name')->get();
-        if ($herbs->isEmpty()) {
+        $materials = $product->recipeMaterials();
+        if ($materials->isEmpty()) {
             return new self('', false, false, 0.0);
         }
 
         $hyphenator = $hyphenator ?? app(Hyphenator::class);
-        $rows = $herbs->map(fn ($h) => [
-            'name' => $hyphenator->hyphenate($h->name),
-            'percentage' => (float) ($h->pivot->percentage ?? 0),
-            'is_bio' => $mode->herbIsBio($h),
+        $rows = $materials->map(fn ($material) => [
+            'name' => $hyphenator->hyphenate($material->name),
+            'percentage' => (float) $material->recipe_percentage,
+            'is_bio' => $mode->materialIsBio($material),
         ])->all();
 
         $anyBio = false;

@@ -5,9 +5,8 @@ namespace App\Services\Stats;
 use App\Domain\Catalog\Models\RecipeLine;
 use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\BatchOutput;
-use App\Models\RecipeIngredient;
 use App\Models\Variant;
-use App\Support\Stats\HerbReservation;
+use App\Support\Stats\MaterialReservation;
 use Illuminate\Support\Collection;
 
 /**
@@ -30,20 +29,21 @@ use Illuminate\Support\Collection;
 class OpenOrderReservations
 {
     /**
-     * Reservations keyed by herb id. Herbs with nothing reserved are absent.
+     * Reservations keyed by raw-material item id. Materials with nothing
+     * reserved are absent.
      *
-     * @return Collection<int, HerbReservation>
+     * @return Collection<int, MaterialReservation>
      */
-    public function perHerb(): Collection
+    public function perItem(): Collection
     {
-        /** @var array<int, array{grams: float, lines: list<array{variant: string, missing: int, grams: float}>}> $perHerb */
-        $perHerb = [];
+        /** @var array<int, array{grams: float, lines: list<array{variant: string, missing: int, grams: float}>}> $perItem */
+        $perItem = [];
 
         $postedNotUploaded = $this->postedNotUploadedUnits();
 
         $shortVariants = Variant::query()
             ->where('stock', '<', 0)
-            ->with(['product.recipeIngredients', 'product.activeRecipeVersion.lines.item.herb'])
+            ->with(['product.activeRecipeVersion.lines'])
             ->get();
 
         foreach ($shortVariants as $variant) {
@@ -53,15 +53,15 @@ class OpenOrderReservations
                 continue;
             }
 
-            foreach ($this->recipeShares($variant) as $herbId => $percentage) {
+            foreach ($this->recipeShares($variant) as $itemId => $percentage) {
                 $grams = $variant->size * ($percentage / 100) * $missing;
 
                 if ($grams <= 0) {
                     continue;
                 }
 
-                $perHerb[$herbId]['grams'] = ($perHerb[$herbId]['grams'] ?? 0) + $grams;
-                $perHerb[$herbId]['lines'][] = [
+                $perItem[$itemId]['grams'] = ($perItem[$itemId]['grams'] ?? 0) + $grams;
+                $perItem[$itemId]['lines'][] = [
                     'variant' => $variant->name,
                     'missing' => $missing,
                     'grams' => round($grams, 1),
@@ -69,7 +69,7 @@ class OpenOrderReservations
             }
         }
 
-        return collect($perHerb)->map(fn (array $reservation) => new HerbReservation(
+        return collect($perItem)->map(fn (array $reservation) => new MaterialReservation(
             grams: round($reservation['grams'], 1),
             lines: collect($reservation['lines'])->sortByDesc('grams')->values()->all(),
         ));
@@ -94,24 +94,14 @@ class OpenOrderReservations
     }
 
     /**
-     * The variant's recipe as herb id => percentage: the published recipe
-     * version, or the legacy recipe for products never published.
+     * The variant's recipe in force as material item id => percentage.
      *
      * @return array<int, float>
      */
     private function recipeShares(Variant $variant): array
     {
-        $version = $variant->product->activeRecipeVersion;
-
-        if ($version !== null) {
-            return $version->lines
-                ->filter(fn (RecipeLine $line): bool => $line->item->herb !== null)
-                ->mapWithKeys(fn (RecipeLine $line): array => [$line->item->herb->id => (float) $line->percentage])
-                ->all();
-        }
-
-        return $variant->product->recipeIngredients
-            ->mapWithKeys(fn (RecipeIngredient $ingredient): array => [$ingredient->herb_id => (float) $ingredient->percentage])
+        return ($variant->product->activeRecipeVersion?->lines ?? collect())
+            ->mapWithKeys(fn (RecipeLine $line): array => [$line->item_id => (float) $line->percentage])
             ->all();
     }
 }

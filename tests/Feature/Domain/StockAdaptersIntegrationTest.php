@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Stock\Actions\CloseEmptyContainer;
 use App\Domain\Stock\Actions\ReceiveDelivery;
 use App\Domain\Stock\DTOs\ReceivedContainerInput;
 use App\Domain\Stock\Enums\ActorSource;
@@ -7,16 +8,17 @@ use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
-use App\Filament\Resources\Bags\Pages\EditBag;
+use App\Domain\Stock\Services\StockQuery;
+use App\Filament\Resources\Containers\Pages\EditContainer;
 use App\Filament\Resources\Deliveries\Pages\CreateDelivery;
 use App\Filament\Resources\Deliveries\Pages\EditDelivery;
-use App\Filament\Resources\Deliveries\RelationManagers\BagsRelationManager;
+use App\Filament\Resources\Deliveries\RelationManagers\ContainersRelationManager;
 use App\Mcp\Servers\KisServer;
-use App\Mcp\Tools\AddBagsToDeliveryTool;
+use App\Mcp\Tools\AddContainersToDeliveryTool;
+use App\Mcp\Tools\CloseContainersTool;
 use App\Mcp\Tools\CreateDeliveryTool;
-use App\Mcp\Tools\DiscardBagsTool;
-use App\Models\Bag;
 use App\Models\BioInspector;
 use App\Models\Certificate;
 use App\Models\Delivery;
@@ -55,19 +57,19 @@ function stockedDelivery(bool $approved, string $charge = 'K-1'): Delivery
         supplierId: test()->alpha->id,
         deliveredDate: CarbonImmutable::parse('2026-11-02'),
         bioInspection: ['approved' => $approved, 'date' => '2026-11-02'],
-        bags: [new ReceivedContainerInput(itemId: test()->materialA->item_id, charge: $charge, quantity: 1000)],
+        containers: [new ReceivedContainerInput(itemId: test()->materialA->id, charge: $charge, quantity: 1000)],
         recipientUserId: operatorUser()->id,
     );
 }
 
 function containersOf(Delivery $delivery): Testable
 {
-    return Livewire::test(BagsRelationManager::class, ['ownerRecord' => $delivery, 'pageClass' => EditDelivery::class]);
+    return Livewire::test(ContainersRelationManager::class, ['ownerRecord' => $delivery, 'pageClass' => EditDelivery::class]);
 }
 
-function bagPage(Bag $bag): Testable
+function bagPage(StockContainer $bag): Testable
 {
-    return Livewire::test(EditBag::class, ['record' => $bag->id]);
+    return Livewire::test(EditContainer::class, ['record' => $bag->id]);
 }
 
 describe('mcp tools', function () {
@@ -77,12 +79,12 @@ describe('mcp tools', function () {
         KisServer::actingAs($user)->tool(CreateDeliveryTool::class, [
             'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-11-02',
-            'bags' => [['herb' => 'Material A', 'charge' => 'CH-1', 'size_grams' => 2500]],
+            'containers' => [['item' => 'Material A', 'charge' => 'CH-1', 'size_grams' => 2500]],
         ])->assertOk()->assertSee('CERT-2026-A');
 
         $delivery = Delivery::sole();
         $receipt = StockDocument::sole();
-        $bag = $delivery->bags->first();
+        $bag = $delivery->containers->first();
 
         expect($delivery->user_id)->toBe($user->id)
             ->and($delivery->frozenOekoCode())->toBe('DE-ÖKO-039')
@@ -96,7 +98,7 @@ describe('mcp tools', function () {
         KisServer::tool(CreateDeliveryTool::class, [
             'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-11-02',
-            'bags' => [['herb' => 'Material A', 'charge' => 'CH-1', 'size_grams' => 1000]],
+            'containers' => [['item' => 'Material A', 'charge' => 'CH-1', 'size_grams' => 1000]],
         ])->assertOk();
 
         expect(Delivery::sole()->user_id)->toBe($this->operator->id)
@@ -107,23 +109,23 @@ describe('mcp tools', function () {
         KisServer::tool(CreateDeliveryTool::class, [
             'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-11-02',
-            'bags' => [['herb' => 'Material A', 'charge' => 'CH-1', 'size_grams' => 999.5]],
+            'containers' => [['item' => 'Material A', 'charge' => 'CH-1', 'size_grams' => 999.5]],
         ])->assertHasErrors(['Gebinde 1: Die Gebindegröße muss eine positive ganze Zahl sein, nicht 999.5.']);
 
         expect(Delivery::count())->toBe(0)
-            ->and(Bag::count())->toBe(0);
+            ->and(StockContainer::count())->toBe(0);
     });
 
     it('receives added containers through the ledger', function () {
         $delivery = stockedDelivery(approved: true);
 
-        KisServer::actingAs($this->operator)->tool(AddBagsToDeliveryTool::class, [
+        KisServer::actingAs($this->operator)->tool(AddContainersToDeliveryTool::class, [
             'delivery_id' => $delivery->id,
-            'bags' => [['herb' => 'Material A', 'charge' => 'K-2', 'size_grams' => 750]],
+            'containers' => [['item' => 'Material A', 'charge' => 'K-2', 'size_grams' => 750]],
         ])->assertOk()->assertSee('Added 1 Gebinde');
 
         $receipt = StockDocument::latest('id')->first();
-        $bag = Bag::where('charge', 'K-2')->sole();
+        $bag = StockContainer::where('charge', 'K-2')->sole();
 
         expect($receipt->actor_source)->toBe(ActorSource::Mcp)
             ->and($receipt->actor_id)->toBe($this->operator->id)
@@ -131,9 +133,9 @@ describe('mcp tools', function () {
     });
 
     it('discards containers through the ledger', function () {
-        $bag = stockedDelivery(approved: true)->bags->first();
+        $bag = stockedDelivery(approved: true)->containers->first();
 
-        KisServer::actingAs($this->operator)->tool(DiscardBagsTool::class, ['bag_ids' => [$bag->id]])
+        KisServer::actingAs($this->operator)->tool(CloseContainersTool::class, ['container_ids' => [$bag->id]])
             ->assertOk()
             ->assertSee('Entsorgt (1)');
 
@@ -142,7 +144,7 @@ describe('mcp tools', function () {
         expect($loss->reason)->toBe(StockMovementReason::Discard)
             ->and($loss->actor_source)->toBe(ActorSource::Mcp)
             ->and(containerOnHand($bag))->toBe('0.000')
-            ->and(Bag::withTrashed()->find($bag->id)->trashed())->toBeTrue();
+            ->and(StockContainer::query()->find($bag->id)->isOpen())->toBeFalse();
     });
 });
 
@@ -178,7 +180,7 @@ describe('delivery pages', function () {
             ->call('save')
             ->assertHasNoFormErrors();
 
-        $bag = $delivery->bags->first();
+        $bag = $delivery->containers->first();
         $transfer = StockDocument::where('type', StockDocumentType::Transfer->value)->sole();
 
         expect(containerOnHand($bag))->toBe('1000.000')
@@ -189,6 +191,15 @@ describe('delivery pages', function () {
     it('locks the supplier and hides delete once containers exist', function () {
         Livewire::test(EditDelivery::class, ['record' => stockedDelivery(approved: true)->id])
             ->assertFormFieldIsDisabled('supplier_id')
+            ->assertActionHidden('delete');
+    });
+
+    it('hides delete once one of its containers fed production', function () {
+        $delivery = stockedDelivery(approved: true);
+        $product = publishedProduct('Product A', [$this->materialA->id => 100]);
+        postedBatch('2026-11-03', $product, [$product->variants->first()->id => 1], [$delivery->containers->first()->id => 100]);
+
+        Livewire::test(EditDelivery::class, ['record' => $delivery->id])
             ->assertActionHidden('delete');
     });
 
@@ -210,16 +221,16 @@ describe('delivery containers', function () {
     it('receives a new container through the ledger', function () {
         containersOf($this->delivery)
             ->callAction(TestAction::make('create')->table(), [
-                'herb_id' => $this->materialA->id,
+                'item_id' => $this->materialA->id,
                 'specification' => 'geschnitten',
                 'charge' => 'K-9',
-                'size' => 1500,
+                'initial_quantity' => 1500,
                 'bestbefore' => '2028-06-30',
                 'bio' => true,
             ])
             ->assertHasNoFormErrors();
 
-        $bag = Bag::where('charge', 'K-9')->sole();
+        $bag = StockContainer::where('charge', 'K-9')->sole();
 
         expect($bag->delivery_id)->toBe($this->delivery->id)
             ->and($bag->bestbefore->toDateString())->toBe('2028-06-30')
@@ -228,34 +239,36 @@ describe('delivery containers', function () {
     });
 
     it('discards a container through the ledger', function () {
-        $bag = $this->delivery->bags->first();
+        $bag = $this->delivery->containers->first();
 
-        containersOf($this->delivery)->callAction(TestAction::make('delete')->table($bag));
+        containersOf($this->delivery)->callAction(TestAction::make('discard')->table($bag));
 
         expect(containerOnHand($bag))->toBe('0.000')
-            ->and(Bag::withTrashed()->find($bag->id)->trashed())->toBeTrue();
+            ->and(StockContainer::query()->find($bag->id)->isOpen())->toBeFalse();
     });
 
-    it('locks herb, charge and size of a posted container and hides its restore', function () {
-        $bag = $this->delivery->bags->first();
+    it('locks material, lot number and size of a received container and offers no delete', function () {
+        $bag = $this->delivery->containers->first();
 
         containersOf($this->delivery)
             ->mountAction(TestAction::make('edit')->table($bag))
-            ->assertFormFieldIsDisabled('herb_id')
+            ->assertFormFieldIsDisabled('item_id')
             ->assertFormFieldIsDisabled('charge')
-            ->assertFormFieldIsDisabled('size')
+            ->assertFormFieldIsDisabled('initial_quantity')
             ->assertFormFieldIsEnabled('bestbefore');
 
-        $bag->discard();
+        app(CloseEmptyContainer::class)->execute($bag);
 
-        containersOf($this->delivery)->assertActionHidden(TestAction::make('restore')->table($bag));
+        containersOf($this->delivery)
+            ->assertActionHidden(TestAction::make('discard')->table($bag))
+            ->assertActionDoesNotExist(TestAction::make('delete')->table($bag));
     });
 });
 
 describe('bag page', function () {
     beforeEach(function () {
         $this->actingAs($this->operator);
-        $this->bag = stockedDelivery(approved: true)->bags->first();
+        $this->bag = stockedDelivery(approved: true)->containers->first();
     });
 
     it('closes an empty container as fill variance', function () {
@@ -265,7 +278,7 @@ describe('bag page', function () {
 
         expect($loss->reason)->toBe(StockMovementReason::FillVariance)
             ->and(containerOnHand($this->bag))->toBe('0.000')
-            ->and(Bag::withTrashed()->find($this->bag->id)->trashed())->toBeTrue();
+            ->and(StockContainer::query()->find($this->bag->id)->isOpen())->toBeFalse();
     });
 
     it('books a loss', function () {
@@ -284,7 +297,7 @@ describe('bag page', function () {
             ->and($loss->occurred_at->toDateTimeString())->toBe('2026-12-03 10:00:00')
             ->and($loss->note)->toBe('Laborprobe')
             ->and(containerOnHand($this->bag))->toBe('960.000')
-            ->and($this->bag->fresh()->trashed)->toBe(40);
+            ->and(app(StockQuery::class)->containerBreakdown([$this->bag->id])->first()->trashed)->toBe(40.0);
     });
 
     it('reports a loss larger than the container instead of failing', function () {
@@ -330,34 +343,37 @@ describe('bag page', function () {
     });
 
     it('offers release for a lot held in quality inspection', function () {
-        $held = stockedDelivery(approved: false, charge: 'K-2')->bags->first();
+        $held = stockedDelivery(approved: false, charge: 'K-2')->containers->first();
 
         bagPage($held)->assertActionVisible('releaseLot')->assertActionVisible('blockLot');
     });
 
-    it('locks the accounting fields of a posted container', function () {
+    it('locks the accounting fields of a received container', function () {
         bagPage($this->bag)
-            ->assertFormFieldIsDisabled('herb_id')
+            ->assertFormFieldIsDisabled('item_id')
             ->assertFormFieldIsDisabled('charge')
-            ->assertFormFieldIsDisabled('size')
-            ->assertFormFieldIsDisabled('trashed')
+            ->assertFormFieldIsDisabled('initial_quantity')
             ->assertFormFieldIsEnabled('specification')
             ->assertFormFieldIsEnabled('bestbefore');
     });
 
-    it('keeps a container from before the ledger editable', function () {
-        bagPage(containerOf($this->materialA, 500))
-            ->assertFormFieldIsEnabled('charge')
-            ->assertFormFieldIsEnabled('trashed');
+    it('keeps the steaming date in the metadata', function () {
+        bagPage($this->bag)
+            ->fillForm(['specification' => 'geschnitten', 'steamed' => '2026-10-01'])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        expect($this->bag->fresh()->metadata)->toBe(['steamed' => '2026-10-01'])
+            ->and($this->bag->fresh()->steamed->toDateString())->toBe('2026-10-01');
     });
 
     it('hides the stock actions on a closed container', function () {
-        $this->bag->discard();
+        app(CloseEmptyContainer::class)->execute($this->bag);
 
         bagPage($this->bag)
             ->assertActionHidden('closeEmpty')
             ->assertActionHidden('recordLoss')
             ->assertActionHidden('adjustStock')
-            ->assertActionHidden('restore');
+            ->assertActionHidden('discard');
     });
 });

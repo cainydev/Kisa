@@ -43,7 +43,7 @@ class UpdateDelivery
 
             $delivery->fill(Arr::only($attributes, self::EDITABLE));
 
-            if ((int) $delivery->supplier_id !== (int) $oldSupplierId && $delivery->bags()->withTrashed()->exists()) {
+            if ((int) $delivery->supplier_id !== (int) $oldSupplierId && $delivery->containers()->exists()) {
                 throw new DomainException('Der Lieferant kann nicht geändert werden, nachdem bereits Gebinde erfasst wurden.');
             }
 

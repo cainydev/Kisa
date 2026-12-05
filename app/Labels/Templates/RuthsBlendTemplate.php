@@ -32,8 +32,8 @@ class RuthsBlendTemplate extends AbstractLabelTemplate
     public function pages(): array
     {
         return [
-            'front' => 'labels.templates.ruths-blend-front',
-            'back' => 'labels.templates.ruths-blend-back',
+            'front' => 'labels.templates.custom-blend-front',
+            'back' => 'labels.templates.custom-blend-back',
         ];
     }
 
@@ -145,6 +145,21 @@ class RuthsBlendTemplate extends AbstractLabelTemplate
             // Vorschau-Hilfen.
             Param::make('showStickerOutline')->boolean()->label('Aufkleber-Umriss zeigen (95×48 mm)')
                 ->default(false),
+        ];
+    }
+
+    /**
+     * The partner logo and the back-page name prefix of this template.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    public function viewData(array $values): array
+    {
+        return [
+            ...$values,
+            'partnerLogo' => $values['ruthLogo'] ?? null,
+            'backNamePrefix' => 'Ruths',
         ];
     }
 }

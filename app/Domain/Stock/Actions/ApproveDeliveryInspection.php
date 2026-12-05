@@ -34,7 +34,7 @@ class ApproveDeliveryInspection
             $delivery->save();
 
             $quarantined = MoveBalances::positiveAt(LocationCode::Quarantine, [
-                'bag_ids' => $delivery->bags()->withTrashed()->pluck('id')->all(),
+                'container_ids' => $delivery->containers()->pluck('id')->all(),
             ]);
 
             Lot::query()

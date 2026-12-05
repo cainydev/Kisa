@@ -6,7 +6,6 @@ use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Production\Models\ProductionBatch;
-use App\Domain\Production\Services\LegacyBottlingBridge;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -16,8 +15,6 @@ use Illuminate\Support\Facades\DB;
  */
 class UpdateBatchOutputs
 {
-    public function __construct(private LegacyBottlingBridge $bridge) {}
-
     /**
      * @param  list<BatchOutputInput>  $outputs
      */
@@ -49,11 +46,10 @@ class UpdateBatchOutputs
                 }
 
                 $keep->update(['quantity' => $wanted->get($variantId)]);
-                $this->bridge->syncQuantity($keep);
             }
 
             foreach ($wanted->except($existing->keys()->all()) as $variantId => $quantity) {
-                BatchOutputs::add($batch, $variants->get($variantId), $quantity, $this->bridge);
+                BatchOutputs::add($batch, $variants->get($variantId), $quantity);
             }
 
             return $batch->fresh(['outputs.variant']);
@@ -62,8 +58,6 @@ class UpdateBatchOutputs
 
     private function remove(BatchOutput $output): void
     {
-        $positionId = $output->legacy_bottle_position_id;
         $output->delete();
-        $this->bridge->deletePosition($positionId);
     }
 }

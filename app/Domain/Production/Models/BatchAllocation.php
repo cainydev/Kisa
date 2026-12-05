@@ -4,7 +4,7 @@ namespace App\Domain\Production\Models;
 
 use App\Domain\Catalog\Models\Item;
 use App\Domain\Stock\Models\Lot;
-use App\Models\Bag;
+use App\Domain\Stock\Models\StockContainer;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
@@ -43,9 +43,9 @@ class BatchAllocation extends Model
      * Unique per container within a batch; a material may still be split over
      * any number of containers and lots.
      */
-    public static function makeKey(int $batchId, int $itemId, int $lotId, ?int $bagId): string
+    public static function makeKey(int $batchId, int $itemId, int $lotId, ?int $containerId): string
     {
-        return "{$batchId}:{$itemId}:{$lotId}:".($bagId ?? 0);
+        return "{$batchId}:{$itemId}:{$lotId}:".($containerId ?? 0);
     }
 
     public function batch(): BelongsTo
@@ -63,8 +63,8 @@ class BatchAllocation extends Model
         return $this->belongsTo(Lot::class);
     }
 
-    public function bag(): BelongsTo
+    public function container(): BelongsTo
     {
-        return $this->belongsTo(Bag::class)->withTrashed();
+        return $this->belongsTo(StockContainer::class);
     }
 }

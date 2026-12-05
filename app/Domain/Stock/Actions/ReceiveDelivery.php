@@ -23,19 +23,19 @@ class ReceiveDelivery
 
     /**
      * @param  array<string, mixed>  $bioInspection
-     * @param  list<ReceivedContainerInput>  $bags
+     * @param  list<ReceivedContainerInput>  $containers
      */
     public function execute(
         int $supplierId,
         CarbonInterface $deliveredDate,
         array $bioInspection,
-        array $bags = [],
+        array $containers = [],
         ?int $recipientUserId = null,
         ?User $actor = null,
         ActorSource $actorSource = ActorSource::Ui,
         ?string $note = null,
     ): Delivery {
-        return DB::transaction(function () use ($supplierId, $deliveredDate, $bioInspection, $bags, $recipientUserId, $actor, $actorSource, $note): Delivery {
+        return DB::transaction(function () use ($supplierId, $deliveredDate, $bioInspection, $containers, $recipientUserId, $actor, $actorSource, $note): Delivery {
             $delivery = Delivery::create([
                 'supplier_id' => $supplierId,
                 'user_id' => $recipientUserId ?? $actor?->id,
@@ -43,13 +43,13 @@ class ReceiveDelivery
                 'bio_inspection' => $bioInspection,
             ]);
 
-            if ($bags !== []) {
-                $this->addContainers->execute($delivery, $bags, $actor, $actorSource, $note);
+            if ($containers !== []) {
+                $this->addContainers->execute($delivery, $containers, $actor, $actorSource, $note);
             }
 
             $this->certificates->snapshotFromSupplier($delivery);
 
-            return $delivery->fresh(['bags', 'supplier']);
+            return $delivery->fresh(['containers', 'supplier']);
         });
     }
 }

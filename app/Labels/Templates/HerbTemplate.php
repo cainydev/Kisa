@@ -32,8 +32,8 @@ class HerbTemplate extends AbstractLabelTemplate
     public function pages(): array
     {
         return [
-            'front' => 'labels.templates.herb-front',
-            'back' => 'labels.templates.herb-back',
+            'front' => 'labels.templates.single-front',
+            'back' => 'labels.templates.single-back',
         ];
     }
 

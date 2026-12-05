@@ -17,7 +17,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Create a product with its type and optional recipe (herbs with percentages) in one call. The product type is matched by name. Every recipe herb must already exist and the recipe percentages must sum to 100; otherwise nothing is created.')]
+#[Description('Create a product with its type and optional recipe (materials with percentages) in one call. The product type is matched by name. Every recipe material must already exist and the recipe percentages must sum to 100; otherwise nothing is created.')]
 class CreateProductTool extends Tool
 {
     use ResolvesEntities;
@@ -28,11 +28,11 @@ class CreateProductTool extends Tool
             'name' => 'required|string|max:255',
             'type' => 'required|string',
             'recipe' => 'nullable|array',
-            'recipe.*.herb' => 'required_with:recipe|string',
+            'recipe.*.item' => 'required_with:recipe|string',
             'recipe.*.percentage' => 'required_with:recipe|numeric|min:0|max:100',
         ], [
             'name.required' => 'Provide a product name.',
-            'type.required' => 'Provide a product type name (e.g. "Einzelkraut", "Mischung nach Draht").',
+            'type.required' => 'Provide a product type name (e.g. "Mischung").',
         ]);
 
         if (Product::whereRaw('LOWER(name) = ?', [mb_strtolower($validated['name'])])->exists()) {
@@ -50,14 +50,14 @@ class CreateProductTool extends Tool
             return Response::error("No product type matching \"{$validated['type']}\". Available: {$available}.");
         }
 
-        // Resolve recipe herbs up-front.
+        // Resolve recipe materials up-front.
         $recipe = [];
         foreach ($validated['recipe'] ?? [] as $i => $row) {
-            $herb = $this->resolveHerb($row['herb']);
-            if ($herb === null) {
-                return Response::error('Recipe row '.($i + 1).": no herb found matching \"{$row['herb']}\".");
+            $item = $this->resolveItem($row['item']);
+            if ($item === null) {
+                return Response::error('Recipe row '.($i + 1).": no material found matching \"{$row['item']}\".");
             }
-            $recipe[] = new RecipeLineInput($herb->item_id, $row['percentage']);
+            $recipe[] = new RecipeLineInput($item->id, $row['percentage']);
         }
 
         $actor = $request->user();
@@ -92,8 +92,8 @@ class CreateProductTool extends Tool
     {
         return [
             'name' => $schema->string()->description('Product name.')->required(),
-            'type' => $schema->string()->description('Product type name, e.g. "Einzelkraut" or "Mischung nach Draht".')->required(),
-            'recipe' => $schema->array()->description('Optional recipe: list of {herb (name/id), percentage (0–100)}. Must sum to 100.'),
+            'type' => $schema->string()->description('Product type name, e.g. "Mischung".')->required(),
+            'recipe' => $schema->array()->description('Optional recipe: list of {item (material name/id), percentage (0–100)}. Must sum to 100.'),
         ];
     }
 }

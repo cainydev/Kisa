@@ -7,7 +7,6 @@ use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\BatchAllocation;
 use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Production\Services\BatchLotNumberGenerator;
-use App\Domain\Production\Services\LegacyBottlingBridge;
 use App\Domain\Stock\DTOs\StockDocumentDraft;
 use App\Domain\Stock\DTOs\StockTransferLine;
 use App\Domain\Stock\Enums\ActorSource;
@@ -33,7 +32,6 @@ class PostProductionBatch
     public function __construct(
         private InventoryLedger $ledger,
         private BatchLotNumberGenerator $lotNumbers,
-        private LegacyBottlingBridge $bridge,
     ) {}
 
     /**
@@ -53,7 +51,7 @@ class PostProductionBatch
                 throw new DomainException("Ein Ansatz im Status „{$batch->status->getLabel()}“ kann nicht gebucht werden.");
             }
 
-            $batch->load(['recipeVersion.lines', 'outputs', 'allocations.lot', 'allocations.bag', 'bottle']);
+            $batch->load(['recipeVersion.lines', 'outputs', 'allocations.lot', 'allocations.container', 'bottle']);
             $this->assertComplete($batch, $allowVariance);
 
             $warehouse = StockLocation::byCode(LocationCode::Warehouse)->id;
@@ -70,7 +68,7 @@ class PostProductionBatch
                         fromLocationId: $warehouse,
                         toLocationId: $production,
                         lotId: $allocation->lot_id,
-                        bagId: $allocation->bag_id,
+                        containerId: $allocation->container_id,
                     ))
                     ->values()
                     ->all(),
@@ -88,8 +86,6 @@ class PostProductionBatch
                 'posted_at' => now(),
                 'posted_by' => $actor?->id,
             ])->save();
-
-            $this->bridge->mirrorConsumption($batch);
 
             return $batch->fresh(['outputs', 'allocations', 'consumptionDocument']);
         });

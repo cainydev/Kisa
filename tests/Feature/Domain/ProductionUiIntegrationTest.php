@@ -14,10 +14,9 @@ use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Models\StockDocument;
 use App\Filament\Resources\Bottles\Pages\EditBottle;
 use App\Filament\Resources\Bottles\Pages\Recipes;
-use App\Filament\Resources\Bottles\RelationManagers\PositionsRelationManager;
+use App\Filament\Resources\Bottles\RelationManagers\BatchesRelationManager;
 use App\Livewire\BatchMaterialPicker;
 use App\Models\Bottle;
-use App\Models\BottlePosition;
 use App\Services\Production\ProductionPlanner;
 use Filament\Actions\Testing\TestAction;
 use Livewire\Features\SupportTesting\Testable;
@@ -67,11 +66,11 @@ function draftBlendBatch(int $units = 2): ProductionBatch
  */
 function drawnFrom(ProductionBatch $batch, int $itemId): array
 {
-    return $batch->fresh('allocations')->allocations->where('item_id', $itemId)->pluck('actual_quantity', 'bag_id')->all();
+    return $batch->fresh('allocations')->allocations->where('item_id', $itemId)->pluck('actual_quantity', 'container_id')->all();
 }
 
 describe('planning a run', function () {
-    it('creates one draft batch per product with its legacy positions', function () {
+    it('creates one draft batch per product with one output per planned row', function () {
         [$blend100, $blend250] = $this->blend->variants->sortBy('size')->values()->all();
 
         $run = app(ProductionPlanner::class)->createBottle(collect([
@@ -85,7 +84,7 @@ describe('planning a run', function () {
         expect($batches)->toHaveCount(2)
             ->and($batches->every(fn (ProductionBatch $batch): bool => $batch->status === BatchStatus::Draft))->toBeTrue()
             ->and($batches->firstWhere('product_id', $this->blend->id)->outputs->pluck('quantity')->sort()->values()->all())->toBe([2, 6])
-            ->and($run->positions()->pluck('count', 'variant_id')->all())->toEqual([
+            ->and($batches->flatMap->outputs->pluck('quantity', 'variant_id')->all())->toEqual([
                 $blend100->id => 6,
                 $blend250->id => 2,
                 $this->single->variants->first()->id => 3,
@@ -137,11 +136,11 @@ describe('picking containers', function () {
         $batch = draftBlendBatch();
 
         picker($batch)
-            ->assertSet('itemId', $this->materialA->item_id)
+            ->assertSet('itemId', $this->materialA->id)
             ->assertSee('120 g')
             ->call('toggle', $this->containerA1->id);
 
-        expect(drawnFrom($batch, $this->materialA->item_id))->toBe([$this->containerA1->id => '120.000']);
+        expect(drawnFrom($batch, $this->materialA->id))->toBe([$this->containerA1->id => '120.000']);
     });
 
     it('splits a material over two containers in two clicks', function () {
@@ -149,12 +148,12 @@ describe('picking containers', function () {
         $batch = draftBlendBatch();
 
         $picker = picker($batch)->call('toggle', $nearlyEmpty->id);
-        expect(collect($picker->instance()->steps)->firstWhere('key', $this->materialA->item_id)['badge'])->toBe('Noch 90 g offen');
+        expect(collect($picker->instance()->steps)->firstWhere('key', $this->materialA->id)['badge'])->toBe('Noch 90 g offen');
 
         $picker->call('toggle', $this->containerA1->id);
         expect(collect($picker->instance()->steps)->pluck('badge')->filter()->all())->toBe([]);
 
-        expect(drawnFrom($batch, $this->materialA->item_id))->toEqual([
+        expect(drawnFrom($batch, $this->materialA->id))->toEqual([
             $nearlyEmpty->id => '30.000',
             $this->containerA1->id => '90.000',
         ]);
@@ -204,7 +203,7 @@ describe('picking containers', function () {
 
         picker($batch)->call('toggle', $this->containerA1->id)->call('toggle', $this->containerA1->id);
 
-        expect(drawnFrom($batch, $this->materialA->item_id))->toBe([]);
+        expect(drawnFrom($batch, $this->materialA->id))->toBe([]);
     });
 
     it('switches to another container when the material is already covered', function () {
@@ -212,7 +211,7 @@ describe('picking containers', function () {
 
         picker($batch)->call('toggle', $this->containerA1->id)->call('toggle', $this->containerA2->id);
 
-        expect(drawnFrom($batch, $this->materialA->item_id))->toBe([$this->containerA2->id => '120.000']);
+        expect(drawnFrom($batch, $this->materialA->id))->toBe([$this->containerA2->id => '120.000']);
     });
 
     it('records a weighed quantity typed into a picked container', function () {
@@ -231,13 +230,13 @@ describe('picking containers', function () {
 
         picker($batch)
             ->call('toggle', $this->containerA1->id)
-            ->assertSet('completedSteps', [$this->materialA->item_id])
+            ->assertSet('completedSteps', [$this->materialA->id])
             ->call('nextMaterial')
-            ->assertSet('itemId', $this->materialB->item_id)
+            ->assertSet('itemId', $this->materialB->id)
             ->assertSee('B-1')
             ->assertDontSee('A-1')
             ->call('previousMaterial')
-            ->assertSet('itemId', $this->materialA->item_id);
+            ->assertSet('itemId', $this->materialA->id);
     });
 
     it('offers only released containers with stock', function () {
@@ -258,7 +257,7 @@ describe('picking containers', function () {
             ->assertDontSeeHtml('x-on:click="pick(')
             ->call('toggle', $this->containerA1->id);
 
-        expect(drawnFrom($batch, $this->materialA->item_id))->toBe([$this->containerA1->id => '120.000']);
+        expect(drawnFrom($batch, $this->materialA->id))->toBe([$this->containerA1->id => '120.000']);
     });
 });
 
@@ -269,8 +268,8 @@ describe('finishing a mix', function () {
 
     function pickAll(ProductionBatch $batch, string|int $gramsA = 120): void
     {
-        app(AllocateContainersToBatch::class)->execute($batch, test()->materialA->item_id, [new AllocationInput(test()->containerA1->id, 120, $gramsA)]);
-        app(AllocateContainersToBatch::class)->execute($batch, test()->materialB->item_id, [new AllocationInput(test()->containerB1->id, 80)]);
+        app(AllocateContainersToBatch::class)->execute($batch, test()->materialA->id, [new AllocationInput(test()->containerA1->id, 120, $gramsA)]);
+        app(AllocateContainersToBatch::class)->execute($batch, test()->materialB->id, [new AllocationInput(test()->containerB1->id, 80)]);
     }
 
     it('confirms and posts a draft in one click without opening a variance modal', function () {
@@ -391,8 +390,8 @@ describe('separate and joint mixing', function () {
 describe('run page', function () {
     it('hides delete once a batch of the run is posted', function () {
         $batch = app(ConfirmBatch::class)->execute(draftBlendBatch());
-        app(AllocateContainersToBatch::class)->execute($batch, $this->materialA->item_id, [new AllocationInput($this->containerA1->id, 120)]);
-        app(AllocateContainersToBatch::class)->execute($batch, $this->materialB->item_id, [new AllocationInput($this->containerB1->id, 80)]);
+        app(AllocateContainersToBatch::class)->execute($batch, $this->materialA->id, [new AllocationInput($this->containerA1->id, 120)]);
+        app(AllocateContainersToBatch::class)->execute($batch, $this->materialB->id, [new AllocationInput($this->containerB1->id, 80)]);
         app(PostProductionBatch::class)->execute($batch);
 
         Livewire::test(EditBottle::class, ['record' => $this->run->id])->assertActionHidden('delete');
@@ -404,31 +403,38 @@ describe('run page', function () {
         Livewire::test(EditBottle::class, ['record' => $this->run->id])->callAction('delete');
 
         expect(Bottle::find($this->run->id))->toBeNull()
-            ->and(ProductionBatch::count())->toBe(0)
-            ->and(BottlePosition::count())->toBe(0);
+            ->and(ProductionBatch::count())->toBe(0);
     });
 
-    it('opens a draft batch for a new position and locks posted ones', function () {
-        $positions = fn (): Testable => Livewire::test(PositionsRelationManager::class, ['ownerRecord' => $this->run, 'pageClass' => EditBottle::class]);
+    it('opens a draft batch for a new line and locks posted ones', function () {
+        $batches = fn (): Testable => Livewire::test(BatchesRelationManager::class, ['ownerRecord' => $this->run, 'pageClass' => EditBottle::class]);
         $variant = $this->single->variants->first();
 
-        $positions()->callAction(TestAction::make('create')->table(), ['variant_id' => $variant->id, 'count' => 4]);
+        $batches()->callAction(TestAction::make('create')->table(), ['variant_id' => $variant->id, 'count' => 4]);
 
         $batch = ProductionBatch::sole();
-        $position = BottlePosition::sole();
         expect($batch->status)->toBe(BatchStatus::Draft)
-            ->and($batch->outputs->first()->legacy_bottle_position_id)->toBe($position->id);
+            ->and($batch->outputs->sole()->quantity)->toBe(4);
 
-        $positions()->callAction(TestAction::make('edit')->table($position), ['count' => 5]);
-        expect($batch->outputs()->first()->quantity)->toBe(5)
-            ->and($position->fresh()->count)->toBe(5);
+        $batches()->callAction(TestAction::make('editOutputs')->table($batch), ['outputs' => [['variant_id' => $variant->id, 'quantity' => 5]]]);
+        expect($batch->outputs()->sole()->quantity)->toBe(5);
 
         app(ConfirmBatch::class)->execute($batch);
-        app(AllocateContainersToBatch::class)->execute($batch, $this->materialA->item_id, [new AllocationInput($this->containerA1->id, 500)]);
+        app(AllocateContainersToBatch::class)->execute($batch, $this->materialA->id, [new AllocationInput($this->containerA1->id, 500)]);
         app(PostProductionBatch::class)->execute($batch);
 
-        $positions()
-            ->assertActionHidden(TestAction::make('edit')->table($position))
-            ->assertActionHidden(TestAction::make('delete')->table($position));
+        $batches()
+            ->assertActionHidden(TestAction::make('editOutputs')->table($batch))
+            ->assertActionHidden(TestAction::make('cancel')->table($batch))
+            ->assertActionHidden(TestAction::make('delete')->table($batch));
+    });
+
+    it('deletes a draft batch from the run', function () {
+        $draft = draftBlendBatch();
+
+        Livewire::test(BatchesRelationManager::class, ['ownerRecord' => $this->run, 'pageClass' => EditBottle::class])
+            ->callAction(TestAction::make('delete')->table($draft));
+
+        expect(ProductionBatch::count())->toBe(0);
     });
 });

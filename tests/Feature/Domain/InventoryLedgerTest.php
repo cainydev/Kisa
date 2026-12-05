@@ -13,12 +13,12 @@ use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
 use App\Domain\Stock\Exceptions\InsufficientStockException;
 use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
 use App\Domain\Stock\Models\StockLedgerEntry;
 use App\Domain\Stock\Models\StockLocation;
 use App\Domain\Stock\Services\InventoryLedger;
 use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -35,15 +35,15 @@ beforeEach(function () {
 /**
  * @param  array<string, mixed>  $overrides
  */
-function containerLine(Bag $bag, int|float|string $quantity, LocationCode $from, LocationCode $to, array $overrides = []): StockTransferLine
+function containerLine(StockContainer $bag, int|float|string $quantity, LocationCode $from, LocationCode $to, array $overrides = []): StockTransferLine
 {
     return new StockTransferLine(...[
-        'itemId' => $bag->herb->item_id,
+        'itemId' => $bag->item_id,
         'quantity' => $quantity,
         'fromLocationId' => locationId($from),
         'toLocationId' => locationId($to),
         'lotId' => $bag->lot_id,
-        'bagId' => $bag->id,
+        'containerId' => $bag->id,
         ...$overrides,
     ]);
 }
@@ -61,7 +61,7 @@ function postStock(StockDocumentType $type, array $lines, ?StockMovementReason $
     ));
 }
 
-function receiveContainer(Bag $bag, int|float|string $quantity, LocationCode $into = LocationCode::Warehouse): StockDocument
+function receiveContainer(StockContainer $bag, int|float|string $quantity, LocationCode $into = LocationCode::Warehouse): StockDocument
 {
     return postStock(StockDocumentType::Receipt, [containerLine($bag, $quantity, LocationCode::Supplier, $into)]);
 }
@@ -167,6 +167,7 @@ describe('posting', function () {
 
     it('keeps one balance row for an item without lot or container', function () {
         $cartons = Item::create([
+            'name' => 'Cartons',
             'type' => ItemType::Packaging,
             'base_unit' => UnitOfMeasure::Piece,
             'stock_source' => StockSource::Ledger,
@@ -184,7 +185,7 @@ describe('posting', function () {
         expect($balances)->toHaveCount(1)
             ->and($balances->first()->balance_key)->toBe(locationId(LocationCode::Warehouse).":{$cartons->id}:0:0")
             ->and($balances->first()->lot_id)->toBeNull()
-            ->and($balances->first()->bag_id)->toBeNull()
+            ->and($balances->first()->container_id)->toBeNull()
             ->and($balances->first()->quantity_on_hand)->toBe('580.000');
     });
 });
@@ -208,10 +209,10 @@ describe('stock check', function () {
         try {
             postStock(StockDocumentType::ProductionIssue, [containerLine($this->containerA, 5, LocationCode::Warehouse, LocationCode::Production)]);
         } catch (InsufficientStockException $e) {
-            expect($e->itemId)->toBe($this->materialA->item_id)
+            expect($e->itemId)->toBe($this->materialA->id)
                 ->and($e->locationCode)->toBe('warehouse')
                 ->and($e->lotId)->toBe($this->containerA->lot_id)
-                ->and($e->bagId)->toBe($this->containerA->id)
+                ->and($e->containerId)->toBe($this->containerA->id)
                 ->and($e->available)->toBe('0.000')
                 ->and($e->requested)->toBe('5.000');
 
@@ -253,7 +254,7 @@ describe('stock check', function () {
         expect(fn () => DB::table('stock_balances')->insert([
             'balance_key' => 'x',
             'location_id' => locationId(LocationCode::Warehouse),
-            'item_id' => $this->materialA->item_id,
+            'item_id' => $this->materialA->id,
             'quantity_on_hand' => '-1.000',
             'updated_at' => now(),
         ]))->toThrow(QueryException::class, 'stock_balances_quantity_non_negative');
@@ -311,14 +312,14 @@ describe('validation', function () {
             'stocked externally',
         ],
         'missing lot' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['lotId' => null, 'bagId' => null])]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['lotId' => null, 'containerId' => null])]),
             'needs a lot',
         ],
         'missing container' => [
-            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['bagId' => null])]),
+            fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, ['containerId' => null])]),
             'needs a container',
         ],
-        'lot of another herb' => [
+        'lot of another material' => [
             fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, [
                 'lotId' => containerOf(materialNamed('Material B'), 100, ['charge' => 'M-1'])->lot_id,
             ])]),
@@ -326,7 +327,7 @@ describe('validation', function () {
         ],
         'container of another lot' => [
             fn () => new StockDocumentDraft(StockDocumentType::Receipt, now(), [containerLine(test()->containerA, 1, LocationCode::Supplier, LocationCode::Warehouse, [
-                'bagId' => containerOf(test()->materialA, 100, ['charge' => 'K-2'])->id,
+                'containerId' => containerOf(test()->materialA, 100, ['charge' => 'K-2'])->id,
             ])]),
             'does not belong to lot',
         ],

@@ -13,6 +13,6 @@ readonly class StockTransferLine
         public int $fromLocationId,
         public int $toLocationId,
         public ?int $lotId = null,
-        public ?int $bagId = null,
+        public ?int $containerId = null,
     ) {}
 }

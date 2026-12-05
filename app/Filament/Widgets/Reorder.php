@@ -2,14 +2,16 @@
 
 namespace App\Filament\Widgets;
 
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Reporting\Models\ItemForecast;
+use App\Domain\Stock\DTOs\ItemStock;
+use App\Domain\Stock\Services\StockQuery;
 use App\Filament\Tables\Columns\SparklineColumn;
-use App\Jobs\RegenerateHerbStatistics;
-use App\Livewire\HerbStatsProgress;
-use App\Models\Herb;
+use App\Jobs\RegenerateItemForecasts;
+use App\Livewire\ForecastProgress;
 use App\Services\Stats\OpenOrderReservations;
-use App\Support\Stats\HerbReservation;
-use App\Support\Stats\HerbStats;
-use App\Support\Stats\HerbStatsRegeneration;
+use App\Support\Stats\ForecastRegeneration;
+use App\Support\Stats\MaterialReservation;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
@@ -22,6 +24,10 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
 use Livewire\Attributes\On;
 
+/**
+ * Nachbestellung & Lagerprognose: per raw material, the live stock from the
+ * ledger against the nightly usage rate and what open orders still need.
+ */
 class Reorder extends TableWidget
 {
     public int $extrapolateMonths = 3;
@@ -32,7 +38,7 @@ class Reorder extends TableWidget
     {
         return $table
             ->heading('Nachbestellung & Lagerprognose')
-            ->description('Welche Kräuter bald leer sind, inkl. verkaufter, noch nicht abgefüllter Bestellungen.')
+            ->description('Welche Rohstoffe bald leer sind, inkl. verkaufter, noch nicht abgefüllter Bestellungen.')
             ->records(fn ($sortColumn, $sortDirection, $search) => $this->records($sortColumn, $sortDirection, $search))
             ->headerActions([
                 $this->regenerateStatsAction(),
@@ -43,7 +49,8 @@ class Reorder extends TableWidget
             ->defaultPaginationPageOption(15)
             ->columns([
                 TextColumn::make('name')
-                    ->label('Kraut')
+                    ->label('Rohstoff')
+                    ->state(fn (Item $record): string => $record->displayName())
                     ->searchable()
                     ->weight('bold'),
 
@@ -51,8 +58,8 @@ class Reorder extends TableWidget
                     ->label('Leer ab')
                     ->badge()
                     ->size(TextSize::Large)
-                    ->state(fn (Herb $record) => $this->depletionDate($record)?->toIso8601String())
-                    ->formatStateUsing(function ($state, Herb $record) {
+                    ->state(fn (Item $record) => $this->depletionDate($record)?->toIso8601String())
+                    ->formatStateUsing(function ($state, Item $record) {
                         if ($this->shortfall($record) > 0) {
                             return 'Reicht nicht';
                         }
@@ -67,28 +74,24 @@ class Reorder extends TableWidget
 
                         return $date->isAfter(today()) ? $date->format('d.m.Y') : 'Leer';
                     })
-                    ->tooltip(fn (Herb $record): ?string => $this->shortfall($record) > 0
+                    ->tooltip(fn (Item $record): ?string => $this->shortfall($record) > 0
                         ? 'Der Bestand reicht nicht für die offenen Bestellungen.'
                         : null)
-                    ->color(fn (Herb $record) => $this->getStockColor($record))
+                    ->color(fn (Item $record) => $this->getStockColor($record))
                     ->sortable(),
 
                 SparklineColumn::make('stock_history')
                     ->label('Verlauf (1 Jahr)')
-                    ->getStateUsing(fn (Herb $record) => HerbStats::for($record)
-                        ->stock()
-                        ->lastWeeks(52)
-                        ->toChartArray()
-                    )
-                    ->threshold(fn (Herb $record) => HerbStats::for($record)->averageDailyUsage() * 30),
+                    ->getStateUsing(fn (Item $record) => $this->forecastFor($record)?->stock()->lastWeeks(52)->toChartArray() ?? [])
+                    ->threshold(fn (Item $record) => ($this->forecastFor($record)?->avg_daily_usage ?? 0) * 30),
 
                 TextColumn::make('currentStock')
                     ->label('Bestand')
                     ->size(TextSize::Large)
                     ->numeric(1, '.', ',')
                     ->suffix(' g')
-                    ->state(fn (Herb $record) => HerbStats::for($record)->currentStock())
-                    ->color(fn (Herb $record) => $this->getStockColor($record))
+                    ->state(fn (Item $record) => $this->stockFor($record)->total())
+                    ->color(fn (Item $record) => $this->getStockColor($record))
                     ->sortable(),
 
                 TextColumn::make('reserved')
@@ -96,12 +99,12 @@ class Reorder extends TableWidget
                     ->numeric(1, '.', ',')
                     ->suffix(' g')
                     ->placeholder('—')
-                    ->color(fn (Herb $record): string => $this->shortfall($record) > 0 ? 'danger' : 'gray')
-                    ->state(fn (Herb $record): ?float => $this->reservationFor($record)->isEmpty() ? null : $this->reservationFor($record)->grams)
-                    ->description(fn (Herb $record): ?string => $this->shortfall($record) > 0
+                    ->color(fn (Item $record): string => $this->shortfall($record) > 0 ? 'danger' : 'gray')
+                    ->state(fn (Item $record): ?float => $this->reservationFor($record)->isEmpty() ? null : $this->reservationFor($record)->grams)
+                    ->description(fn (Item $record): ?string => $this->shortfall($record) > 0
                         ? $this->formatGrams($this->shortfall($record)).' fehlen'
                         : null)
-                    ->tooltip(fn (Herb $record): ?string => $this->reservationTooltip($this->reservationFor($record)))
+                    ->tooltip(fn (Item $record): ?string => $this->reservationTooltip($this->reservationFor($record)))
                     ->sortable(),
 
                 TextColumn::make('averageDailyUsage')
@@ -109,7 +112,7 @@ class Reorder extends TableWidget
                     ->numeric(1, '.', ',')
                     ->suffix(' g')
                     ->tooltip('Durchschnitt aller verfügbaren Daten')
-                    ->state(fn (Herb $record) => HerbStats::for($record)->averageDailyUsage())
+                    ->state(fn (Item $record) => $this->forecastFor($record)?->avg_daily_usage ?? 0.0)
                     ->sortable(),
 
                 TextColumn::make('averageWeeklyUsage')
@@ -117,7 +120,7 @@ class Reorder extends TableWidget
                     ->numeric(1, '.', ',')
                     ->suffix(' g')
                     ->toggleable(true, true)
-                    ->state(fn (Herb $record) => HerbStats::for($record)->averageWeeklyUsage())
+                    ->state(fn (Item $record) => $this->forecastFor($record)?->avg_weekly_usage ?? 0.0)
                     ->sortable(),
 
                 TextColumn::make('averageMonthlyUsage')
@@ -125,7 +128,7 @@ class Reorder extends TableWidget
                     ->numeric(1, '.', ',')
                     ->suffix(' g')
                     ->toggleable()
-                    ->state(fn (Herb $record) => HerbStats::for($record)->averageMonthlyUsage())
+                    ->state(fn (Item $record) => $this->forecastFor($record)?->avg_monthly_usage ?? 0.0)
                     ->sortable(),
 
                 TextColumn::make('totalUsage')
@@ -133,13 +136,13 @@ class Reorder extends TableWidget
                     ->numeric(1, '.', ',')
                     ->suffix(' g')
                     ->toggleable()
-                    ->state(fn (Herb $record) => HerbStats::for($record)->totalUsage())
+                    ->state(fn (Item $record) => $this->forecastFor($record)?->total_usage ?? 0.0)
                     ->sortable(),
             ]);
     }
 
     /**
-     * Rebuilds the herb stats on demand. While a run (manual or the nightly
+     * Rebuilds the forecasts on demand. While a run (manual or the nightly
      * one) is in progress the button is swapped for a live progress bar.
      */
     protected function regenerateStatsAction(): Action
@@ -150,23 +153,23 @@ class Reorder extends TableWidget
             ->color('gray')
             // Resolved at render time, not when the table is built: the click
             // that queues the run happens after the table was configured.
-            ->defaultView(fn (): string => HerbStatsRegeneration::isRunning()
+            ->defaultView(fn (): string => ForecastRegeneration::isRunning()
                 ? 'filament.widgets.reorder.stats-progress'
                 : Action::BUTTON_VIEW)
             ->action(function (): void {
-                if (HerbStatsRegeneration::isRunning()) {
+                if (ForecastRegeneration::isRunning()) {
                     return;
                 }
 
-                HerbStatsRegeneration::queue();
-                RegenerateHerbStatistics::dispatch();
+                ForecastRegeneration::queue();
+                RegenerateItemForecasts::dispatch();
             });
     }
 
     /**
      * Re-render with the fresh stats once the progress bar reports the run finished.
      */
-    #[On(HerbStatsProgress::FINISHED_EVENT)]
+    #[On(ForecastProgress::FINISHED_EVENT)]
     public function refreshAfterStatsRegenerated(): void
     {
         $this->flushCachedTableRecords();
@@ -174,28 +177,25 @@ class Reorder extends TableWidget
 
     public function records(?string $sortColumn, ?string $sortDirection, ?string $search): LengthAwarePaginator
     {
-        $q = Herb::query();
+        $allRecords = Item::query()->rawMaterials()->get()
+            ->when(filled($search), fn (Collection $items) => $items->filter(
+                fn (Item $item): bool => str_contains(mb_strtolower($item->displayName()), mb_strtolower((string) $search))
+            ));
 
-        if (filled($search)) {
-            $q->whereLike('name', "%$search%");
-        }
-
-        $allRecords = $q->get();
-
-        $sorted = $allRecords->sortBy(function (Herb $herb) use ($sortDirection, $sortColumn) {
-            $stats = HerbStats::for($herb);
+        $sorted = $allRecords->sortBy(function (Item $item) use ($sortDirection, $sortColumn) {
+            $forecast = $this->forecastFor($item);
 
             return match ($sortColumn) {
-                // Herbs short for open orders all deplete "today"; the bigger shortfall comes first.
-                'estimatedDepletionDate' => ($this->depletionDate($herb)?->timestamp ?? ($sortDirection === 'asc' ? 9999999999 : 0)) - $this->shortfall($herb),
-                'reserved' => $this->reservationFor($herb)->grams,
-                'currentStock' => $stats->currentStock(),
-                'averageDailyUsage' => $stats->averageDailyUsage(),
-                'averageWeeklyUsage' => $stats->averageWeeklyUsage(),
-                'averageMonthlyUsage' => $stats->averageMonthlyUsage(),
-                'totalUsage' => $stats->totalUsage(),
-                'name' => $herb->name,
-                default => $this->depletionDate($herb)?->timestamp - $this->shortfall($herb) // Default sort
+                // Materials short for open orders all deplete "today"; the bigger shortfall comes first.
+                'estimatedDepletionDate' => ($this->depletionDate($item)?->timestamp ?? ($sortDirection === 'asc' ? 9999999999 : 0)) - $this->shortfall($item),
+                'reserved' => $this->reservationFor($item)->grams,
+                'currentStock' => $this->stockFor($item)->total(),
+                'averageDailyUsage' => $forecast?->avg_daily_usage ?? 0,
+                'averageWeeklyUsage' => $forecast?->avg_weekly_usage ?? 0,
+                'averageMonthlyUsage' => $forecast?->avg_monthly_usage ?? 0,
+                'totalUsage' => $forecast?->total_usage ?? 0,
+                'name' => $item->displayName(),
+                default => ($this->depletionDate($item)?->timestamp ?? 9999999999) - $this->shortfall($item),
             };
         }, descending: $sortDirection === 'desc');
 
@@ -215,31 +215,63 @@ class Reorder extends TableWidget
     }
 
     /**
-     * Herbs promised to open orders, loaded once per request and shared by
+     * Materials promised to open orders, loaded once per request and shared by
      * every column and the sort.
      *
-     * @var Collection<int, HerbReservation>|null
+     * @var Collection<int, MaterialReservation>|null
      */
     protected ?Collection $reservations = null;
 
-    protected function reservationFor(Herb $herb): HerbReservation
-    {
-        $this->reservations ??= app(OpenOrderReservations::class)->perHerb();
+    /**
+     * Live ledger stock of every material, loaded once per request.
+     *
+     * @var Collection<int, ItemStock>|null
+     */
+    protected ?Collection $stock = null;
 
-        return $this->reservations->get($herb->id) ?? new HerbReservation;
+    /**
+     * Stored forecasts of every material, loaded once per request.
+     *
+     * @var Collection<int, ItemForecast>|null
+     */
+    protected ?Collection $forecasts = null;
+
+    protected function forecastFor(Item $item): ?ItemForecast
+    {
+        $this->forecasts ??= ItemForecast::query()->get()->keyBy('item_id');
+
+        return $this->forecasts->get($item->id);
     }
 
-    protected function depletionDate(Herb $herb): ?CarbonImmutable
+    protected function reservationFor(Item $item): MaterialReservation
     {
-        return HerbStats::for($herb)->depletionDateWith($this->reservationFor($herb)->grams);
+        $this->reservations ??= app(OpenOrderReservations::class)->perItem();
+
+        return $this->reservations->get($item->id) ?? new MaterialReservation;
+    }
+
+    protected function stockFor(Item $item): ItemStock
+    {
+        $this->stock ??= app(StockQuery::class)->onHandByItem();
+
+        return $this->stock->get($item->id) ?? new ItemStock($item->id);
+    }
+
+    protected function depletionDate(Item $item): ?CarbonImmutable
+    {
+        $reserved = $this->reservationFor($item)->grams;
+        $live = $this->stockFor($item)->total();
+
+        return $this->forecastFor($item)?->depletionDateFor($live, $reserved)
+            ?? ($reserved > 0 && $live <= $reserved ? CarbonImmutable::today() : null);
     }
 
     /**
      * Grams the open orders need beyond what is in stock; 0 when stock covers them.
      */
-    protected function shortfall(Herb $herb): float
+    protected function shortfall(Item $item): float
     {
-        return max(-HerbStats::for($herb)->availableStock($this->reservationFor($herb)->grams), 0);
+        return max($this->reservationFor($item)->grams - $this->stockFor($item)->total(), 0);
     }
 
     /**
@@ -250,7 +282,7 @@ class Reorder extends TableWidget
         return number_format($grams, 1, '.', ',').' g';
     }
 
-    protected function reservationTooltip(HerbReservation $reservation): ?string
+    protected function reservationTooltip(MaterialReservation $reservation): ?string
     {
         if ($reservation->isEmpty()) {
             return null;
@@ -262,16 +294,15 @@ class Reorder extends TableWidget
             ->implode("\n");
     }
 
-    protected function getStockColor(Herb $herb): string
+    protected function getStockColor(Item $item): string
     {
-        $currentStock = HerbStats::for($herb)->availableStock($this->reservationFor($herb)->grams);
+        $currentStock = $this->stockFor($item)->total() - $this->reservationFor($item)->grams;
 
-        if ($currentStock <= 0 && ! $this->reservationFor($herb)->isEmpty()) {
+        if ($currentStock <= 0 && ! $this->reservationFor($item)->isEmpty()) {
             return 'danger';
         }
 
-        // Calculate Average Daily Usage (using the same logic as your threshold)
-        $avgDaily = HerbStats::for($herb)->averageDailyUsage();
+        $avgDaily = $this->forecastFor($item)?->avg_daily_usage ?? 0.0;
 
         // Handle edge case: If we never use it, it technically lasts forever (Green)
         if ($avgDaily <= 0) {

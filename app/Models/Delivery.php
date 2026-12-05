@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\Stock\Models\StockContainer;
 use App\Enums\CertificateActivity;
 use App\Enums\ProductCategory;
 use App\Support\Traceability\BioInspection;
@@ -18,8 +19,6 @@ class Delivery extends Model implements HasMedia
 {
     use HasFactory;
     use InteractsWithMedia;
-
-    protected $with = ['bags'];
 
     protected $guarded = [];
 
@@ -54,27 +53,6 @@ class Delivery extends Model implements HasMedia
             ->width(1240)
             ->height(1754)
             ->performOnCollections();
-    }
-
-    public function toSearchableArray(): array
-    {
-        $bags = '';
-        foreach ($this->bags as $bag) {
-            $bags .= $bag->herb->name.'-'.$bag->charge.'-'.$bag->getSizeInKilo().', ';
-        }
-        $bags = substr($bags, 0, strlen($bags) - 2);
-
-        return [
-            'id' => $this->id,
-            'supplier' => $this->supplier->shortname,
-            'date' => $this->delivered_date->format('d.m.Y - d.m.y'),
-            'bags' => $bags,
-        ];
-    }
-
-    public function addBag(Bag $bag): void
-    {
-        $this->bags->push($bag);
     }
 
     public function supplier(): BelongsTo
@@ -148,9 +126,12 @@ class Delivery extends Model implements HasMedia
         ];
     }
 
-    public function bags(): HasMany
+    /**
+     * The containers received with this delivery.
+     */
+    public function containers(): HasMany
     {
-        return $this->hasMany(Bag::class);
+        return $this->hasMany(StockContainer::class);
     }
 
     public function user(): BelongsTo

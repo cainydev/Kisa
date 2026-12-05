@@ -2,14 +2,15 @@
 
 namespace App\Filament\Resources\Bottles;
 
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Production\Models\ProductionBatch;
+use App\Domain\Stock\Models\StockContainer;
 use App\Filament\Resources\Bottles\Pages\CreateBottle;
 use App\Filament\Resources\Bottles\Pages\EditBottle;
 use App\Filament\Resources\Bottles\Pages\ListBottles;
 use App\Filament\Resources\Bottles\Pages\Recipes;
-use App\Filament\Resources\Bottles\RelationManagers\PositionsRelationManager;
-use App\Models\Bag;
+use App\Filament\Resources\Bottles\RelationManagers\BatchesRelationManager;
 use App\Models\Bottle;
-use App\Models\Herb;
 use App\Models\Product;
 use App\Models\Variant;
 use Exception;
@@ -56,7 +57,7 @@ class BottleResource extends Resource
     public static function getGlobalSearchResultDetails(Model $record): array
     {
         return [
-            'Anzahl' => $record->positions->count(),
+            'Anzahl' => $record->batches()->count(),
             'Positionen' => $record->description,
         ];
     }
@@ -88,20 +89,21 @@ class BottleResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query) => $query->with('batches.outputs'))
             ->defaultSort('date', 'desc')
             ->columns([
                 TextColumn::make('description')
                     ->label('Positionen')
                     ->wrap()
                     ->searchable(),
-                IconColumn::make('finished')
-                    ->label('Alle abgefüllt')
+                IconColumn::make('posted')
+                    ->label('Alle gebucht')
                     ->boolean()
-                    ->getStateUsing(fn (Bottle $record) => $record->positions->every(fn ($pos) => $pos->hasAllBags())),
+                    ->getStateUsing(fn (Bottle $record): bool => $record->batches->every(fn (ProductionBatch $batch): bool => ! $batch->status->isMutable())),
                 IconColumn::make('uploaded')
                     ->label('Alle hochgeladen')
                     ->boolean()
-                    ->getStateUsing(fn (Bottle $record) => $record->positions->every(fn ($pos) => $pos->uploaded)),
+                    ->getStateUsing(fn (Bottle $record): bool => $record->finished()),
             ])
             ->filters([
                 SelectFilter::make('product')
@@ -112,9 +114,7 @@ class BottleResource extends Resource
                         if ($state === null || $state['value'] == null) {
                             return;
                         }
-                        $query->whereHas('positions.variant', function ($q) use ($state) {
-                            $q->where('product_id', $state);
-                        });
+                        $query->whereHas('batches', fn ($q) => $q->where('product_id', $state));
                     }),
                 SelectFilter::make('variant')
                     ->label('Enthält Variante')
@@ -126,35 +126,32 @@ class BottleResource extends Resource
                         if ($state === null || $state['value'] == null) {
                             return;
                         }
-                        $query->whereHas('positions', function ($q) use ($state) {
-                            $q->where('variant_id', $state);
-                        });
+                        $query->whereHas('batches.outputs', fn ($q) => $q->where('variant_id', $state));
                     }),
-                SelectFilter::make('herb')
+                SelectFilter::make('item')
                     ->label('Rohstoff in Rezept')
-                    ->options(Herb::pluck('name', 'id'))
+                    ->options(fn (): array => Item::query()->rawMaterials()->orderBy('name')->pluck('name', 'id')->all())
                     ->searchable()
                     ->query(function ($query, $state) {
                         if ($state === null || $state['value'] == null) {
                             return;
                         }
-                        $query->whereHas('positions.variant.product.recipeIngredients', function ($q) use ($state) {
-                            $q->where('herb_id', $state);
-                        });
+                        $query->whereHas('batches.recipeVersion.lines', fn ($q) => $q->where('item_id', $state));
                     }),
-                SelectFilter::make('bag')
+                SelectFilter::make('container')
                     ->label('Gebinde zugewiesen')
-                    ->options(Bag::all()->mapWithKeys(function (Bag $bag) {
-                        return [$bag->id => "{$bag->herb->name} ({$bag->charge})"];
-                    }))
+                    ->getSearchResultsUsing(fn (string $search): array => StockContainer::query()->with('item')
+                        ->where('charge', 'like', "%{$search}%")
+                        ->limit(50)
+                        ->get()
+                        ->mapWithKeys(fn (StockContainer $container): array => [$container->id => $container->label()])
+                        ->all())
                     ->searchable()
                     ->query(function ($query, $state) {
                         if ($state === null || $state['value'] == null) {
                             return;
                         }
-                        $query->whereHas('positions.ingredients', function ($q) use ($state) {
-                            $q->where('bag_id', $state);
-                        });
+                        $query->whereHas('batches.allocations', fn ($q) => $q->where('container_id', $state));
                     }),
             ], layout: FiltersLayout::AboveContent)
             ->filtersFormColumns(4)
@@ -187,7 +184,7 @@ class BottleResource extends Resource
     public static function getRelations(): array
     {
         return [
-            PositionsRelationManager::class,
+            BatchesRelationManager::class,
         ];
     }
 

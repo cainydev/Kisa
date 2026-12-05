@@ -1,1 +1,1 @@
-<livewire:herb-stats-progress key="herb-stats-progress" />
+<livewire:forecast-progress key="forecast-progress" />

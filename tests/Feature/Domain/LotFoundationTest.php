@@ -1,9 +1,11 @@
 <?php
 
+use App\Domain\Stock\Actions\CloseEmptyContainer;
 use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Models\Lot;
-use App\Models\Bag;
+use App\Domain\Stock\Models\StockContainer;
 use App\Models\Supplier;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
@@ -28,7 +30,7 @@ describe('lot resolution', function () {
 
         expect(Lot::count())->toBe(1)
             ->and($second->lot_id)->toBe($lot->id)
-            ->and($lot->item_id)->toBe($this->materialA->item_id)
+            ->and($lot->item_id)->toBe($this->materialA->id)
             ->and($lot->supplier_id)->toBe($this->alpha->id)
             ->and($lot->supplier_lot_number)->toBe('57989')
             ->and($lot->status)->toBe(LotStatus::Unrestricted)
@@ -46,7 +48,7 @@ describe('lot resolution', function () {
         expect($upper->lot_id)->toBe($lower->lot_id);
     });
 
-    it('keeps the same charge of two herbs in separate lots', function () {
+    it('keeps the same charge of two materials in separate lots', function () {
         $delivery = deliveryOn('2026-01-10', $this->alpha);
 
         $materialA = containerOf($this->materialA, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
@@ -64,10 +66,13 @@ describe('lot resolution', function () {
             ->and($other->lot->supplier_id)->toBe($other->delivery->supplier_id);
     });
 
-    it('falls back to the herb supplier for a bag without delivery', function () {
-        $bag = containerOf($this->materialA, 1000, ['charge' => 'LOSE-1']);
+    it('falls back to the default supplier for a container without delivery', function () {
+        $this->materialA->update(['default_supplier_id' => $this->alpha->id]);
 
-        expect($bag->lot->supplier_id)->toBe($this->materialA->supplier_id);
+        $container = containerOf($this->materialA, 1000, ['charge' => 'LOSE-1']);
+
+        expect($container->lot->supplier_id)->toBe($this->alpha->id)
+            ->and($container->item_id)->toBe($this->materialA->id);
     });
 
     it('records a conventional first container as a non-organic lot', function () {
@@ -77,7 +82,7 @@ describe('lot resolution', function () {
     });
 
     it('keeps a lot assigned explicitly', function () {
-        $lot = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'VORAB');
+        $lot = Lot::resolveFor($this->materialA->id, $this->alpha->id, 'VORAB');
 
         expect(containerOf($this->materialA, 1000, ['charge' => 'ANDERS', 'lot_id' => $lot->id])->lot_id)->toBe($lot->id);
     });
@@ -99,15 +104,15 @@ describe('lot resolution', function () {
             ]);
         });
 
-        $lot = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'RACE-1');
+        $lot = Lot::resolveFor($this->materialA->id, $this->alpha->id, 'RACE-1');
 
         expect($lot->id)->toBe($winner)
             ->and(Lot::count())->toBe(1);
     });
 
     it('applies the default status only to a new lot', function () {
-        $lot = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'QS-1', defaultStatus: LotStatus::QualityInspection);
-        $same = Lot::resolveFor($this->materialA->item_id, $this->alpha->id, 'QS-1', defaultStatus: LotStatus::Blocked);
+        $lot = Lot::resolveFor($this->materialA->id, $this->alpha->id, 'QS-1', defaultStatus: LotStatus::QualityInspection);
+        $same = Lot::resolveFor($this->materialA->id, $this->alpha->id, 'QS-1', defaultStatus: LotStatus::Blocked);
 
         expect($same->is($lot))->toBeTrue()
             ->and($same->status)->toBe(LotStatus::QualityInspection);
@@ -115,13 +120,14 @@ describe('lot resolution', function () {
 });
 
 describe('lot integrity', function () {
-    it('lists discarded containers among its bags', function () {
+    it('lists closed containers among its containers', function () {
         $delivery = deliveryOn('2026-01-10', $this->alpha);
         $kept = containerOf($this->materialA, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
         $discarded = containerOf($this->materialA, 1000, ['charge' => '57989', 'delivery_id' => $delivery->id]);
-        $discarded->discard();
+        app(CloseEmptyContainer::class)->execute($discarded);
 
-        expect($kept->lot->bags->pluck('id')->all())->toEqualCanonicalizing([$kept->id, $discarded->id]);
+        expect($kept->lot->containers->pluck('id')->all())->toEqualCanonicalizing([$kept->id, $discarded->id])
+            ->and($discarded->fresh()->isOpen())->toBeFalse();
     });
 
     it('cannot be deleted', function () {
@@ -137,15 +143,36 @@ describe('lot integrity', function () {
             ->and(LotStatus::Blocked->canConsume())->toBeFalse();
     });
 
-    it('refuses a bag whose herb does not exist', function () {
-        $bag = Bag::make([
-            'herb_id' => 999999,
+    it('refuses a container without a lot', function () {
+        $container = StockContainer::make([
+            'item_id' => $this->materialA->id,
             'charge' => 'X',
-            'size' => 1000,
+            'initial_quantity' => 1000,
             'specification' => 'geschnitten',
             'bestbefore' => '2027-01-01',
         ]);
 
-        expect(fn () => $bag->save())->toThrow(DomainException::class, 'needs a herb and a supplier');
+        expect(fn () => $container->save())->toThrow(QueryException::class);
+    });
+
+    it('takes the material from its lot', function () {
+        $lot = Lot::resolveFor($this->materialA->id, $this->alpha->id, 'FROM-LOT');
+
+        $container = StockContainer::create([
+            'lot_id' => $lot->id,
+            'charge' => 'FROM-LOT',
+            'initial_quantity' => 1000,
+            'specification' => 'geschnitten',
+            'bestbefore' => '2027-01-01',
+        ]);
+
+        expect($container->item_id)->toBe($this->materialA->id)
+            ->and($container->fresh()->isOpen())->toBeTrue();
+    });
+
+    it('can never be deleted', function () {
+        $container = containerOf($this->materialA, 1000);
+
+        expect(fn () => $container->delete())->toThrow(LogicException::class);
     });
 });

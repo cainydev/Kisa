@@ -8,11 +8,11 @@ use App\Domain\Stock\Enums\ActorSource;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockDocument;
 use App\Domain\Stock\Models\StockLocation;
 use App\Domain\Stock\Services\InventoryLedger;
 use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use DomainException;
@@ -29,7 +29,7 @@ class PostInventoryAdjustment
      * @throws DomainException when the delta is zero or the location is not internal
      */
     public function execute(
-        Bag $bag,
+        StockContainer $container,
         int|float|string $deltaQuantity,
         StockMovementReason $reason = StockMovementReason::InventoryCount,
         ?CarbonInterface $occurredAt = null,
@@ -55,18 +55,18 @@ class PostInventoryAdjustment
             type: StockDocumentType::Adjustment,
             occurredAt: $occurredAt ?? now(),
             lines: [new StockTransferLine(
-                itemId: $bag->lot->item_id,
+                itemId: $container->lot->item_id,
                 quantity: Thousandths::format(abs($delta)),
                 fromLocationId: $delta > 0 ? $adjustment : $stock,
                 toLocationId: $delta > 0 ? $stock : $adjustment,
-                lotId: $bag->lot_id,
-                bagId: $bag->id,
+                lotId: $container->lot_id,
+                containerId: $container->id,
             )],
             reason: $reason,
             actor: $actor,
             actorSource: $actorSource,
-            referenceType: $bag->getMorphClass(),
-            referenceId: $bag->id,
+            referenceType: $container->getMorphClass(),
+            referenceId: $container->id,
             note: $note,
         ));
     }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Catalog\Models\Item;
 use App\Domain\Production\Actions\AllocateContainersToBatch;
 use App\Domain\Production\Actions\CancelBatch;
 use App\Domain\Production\Actions\ConfirmBatch;
@@ -12,6 +13,7 @@ use App\Domain\Production\Actions\UpdateBatchOutputs;
 use App\Domain\Production\DTOs\AllocationInput;
 use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Domain\Production\Enums\BatchStatus;
+use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Stock\Actions\BlockLot;
 use App\Domain\Stock\Actions\RecordStockLoss;
@@ -20,11 +22,8 @@ use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
 use App\Domain\Stock\Exceptions\InsufficientStockException;
 use App\Domain\Stock\Models\StockDocument;
-use App\Models\Bag;
-use App\Models\BottlePosition;
-use App\Models\Herb;
-use App\Models\Ingredient;
 use App\Models\Product;
+use App\Models\Variant;
 use Illuminate\Database\QueryException;
 
 beforeEach(function () {
@@ -69,9 +68,9 @@ function singleBatch(int $units = 3, ?Product $product = null): ProductionBatch
 /**
  * @param  array<int, array{0: Bag, 1: int|string, 2?: int|string}>  $draws  container, planned, actual
  */
-function allocate(ProductionBatch $batch, Herb $material, array $draws): ProductionBatch
+function allocate(ProductionBatch $batch, Item $material, array $draws): ProductionBatch
 {
-    return app(AllocateContainersToBatch::class)->execute($batch, $material->item_id, array_map(
+    return app(AllocateContainersToBatch::class)->execute($batch, $material->id, array_map(
         fn (array $draw): AllocationInput => new AllocationInput($draw[0]->id, $draw[1], $draw[2] ?? null),
         $draws,
     ));
@@ -92,7 +91,7 @@ describe('lifecycle', function () {
         expect($draft->status)->toBe(BatchStatus::Draft)
             ->and($draft->outputs)->toHaveCount(2)
             ->and($draft->totalFillWeightThousandths())->toBe(450_000)
-            ->and($draft->requiredMaterials())->toBe([$this->materialA->item_id => 270_000, $this->materialB->item_id => 180_000]);
+            ->and($draft->requiredMaterials())->toBe([$this->materialA->id => 270_000, $this->materialB->id => 180_000]);
 
         $confirmed = app(ConfirmBatch::class)->execute($draft);
         expect($confirmed->status)->toBe(BatchStatus::Confirmed);
@@ -116,16 +115,16 @@ describe('lifecycle', function () {
             ->and(containerOnHand($this->containerB1))->toBe('820.000');
     });
 
-    it('mirrors the consumption into the legacy positions for the old readers', function () {
+    it('records what each container gave in the consumption document', function () {
         $posted = app(PostProductionBatch::class)->execute(readyBlendBatch());
 
-        $positions = BottlePosition::whereIn('id', $posted->outputs->pluck('legacy_bottle_position_id'))->get();
+        $drawn = $posted->consumptionDocument->entries
+            ->filter(fn ($entry): bool => (float) $entry->quantity < 0)
+            ->mapWithKeys(fn ($entry): array => [$entry->container_id => $entry->quantity])
+            ->all();
 
-        expect($positions)->toHaveCount(2)
-            ->and($positions->pluck('charge')->unique()->all())->toBe([$posted->printed_lot_number])
-            ->and((float) Ingredient::whereIn('bottle_position_id', $positions->pluck('id'))->where('bag_id', $this->containerA1->id)->sum('amount'))->toBe(270.0)
-            ->and((float) Ingredient::whereIn('bottle_position_id', $positions->pluck('id'))->where('bag_id', $this->containerB1->id)->sum('amount'))->toBe(180.0)
-            ->and($positions->every(fn (BottlePosition $position): bool => $position->hasAllBags()))->toBeTrue();
+        expect($drawn)->toEqual([$this->containerA1->id => '-270.000', $this->containerB1->id => '-180.000'])
+            ->and($this->run->fresh()->description)->toBe('Blend A');
     });
 
     it('splits one material over two containers of two lots', function () {
@@ -195,7 +194,7 @@ describe('weighed variance', function () {
     it('books the weighed quantity when the variance is accepted', function () {
         $posted = app(PostProductionBatch::class)->execute($this->batch, allowVariance: true);
 
-        $allocation = $posted->allocations->firstWhere('bag_id', $this->containerA1->id);
+        $allocation = $posted->allocations->firstWhere('container_id', $this->containerA1->id);
 
         expect($allocation->planned_quantity)->toBe('270.000')
             ->and($allocation->actual_quantity)->toBe('271.250')
@@ -252,7 +251,8 @@ describe('quality and stock guards', function () {
     it('refuses to post a draft or confirm a batch without recipe', function () {
         expect(fn () => app(PostProductionBatch::class)->execute(blendBatch()))->toThrow(DomainException::class, 'kann nicht gebucht werden');
 
-        $unpublished = productVariant('Product B', [$this->materialA->id => 100])->product;
+        $unpublished = Product::create(['name' => 'Product B', 'product_type_id' => $this->single->product_type_id]);
+        Variant::create(['product_id' => $unpublished->id, 'sku' => 'SKU-B-100', 'size' => 100]);
 
         expect(fn () => app(ConfirmBatch::class)->execute(singleBatch(product: $unpublished)))->toThrow(DomainException::class, 'kein Rezept');
     });
@@ -304,7 +304,7 @@ describe('splitting and merging drafts', function () {
 
         expect($merged->outputs->pluck('quantity')->sort()->values()->all())->toBe([2, 4])
             ->and(ProductionBatch::find($source->id))->toBeNull()
-            ->and(BottlePosition::where('bottle_id', $this->run->id)->pluck('count')->sort()->values()->all())->toBe([2, 4]);
+            ->and(BatchOutput::query()->whereIn('production_batch_id', $this->run->batches()->select('id'))->pluck('quantity')->sort()->values()->all())->toBe([2, 4]);
     });
 
     it('refuses to merge across products or with a confirmed batch', function () {
@@ -319,7 +319,7 @@ describe('splitting and merging drafts', function () {
         $updated = app(UpdateBatchOutputs::class)->execute($batch, [new BatchOutputInput($small->id, 7)]);
 
         expect($updated->outputs->map->only('variant_id', 'quantity')->all())->toBe([['variant_id' => $small->id, 'quantity' => 7]])
-            ->and(BottlePosition::where('bottle_id', $this->run->id)->pluck('count')->all())->toBe([7]);
+            ->and(BatchOutput::query()->where('production_batch_id', $batch->id)->count())->toBe(1);
     });
 });
 
@@ -351,7 +351,6 @@ describe('immutability and storno', function () {
             ->and($reversed->reversalDocument->reverses_document_id)->toBe($this->posted->consumption_document_id)
             ->and(containerOnHand($this->containerA1))->toBe('1000.000')
             ->and(containerOnHand($this->containerB1))->toBe('1000.000')
-            ->and(Ingredient::whereIn('bottle_position_id', $this->posted->outputs->pluck('legacy_bottle_position_id'))->count())->toBe(0)
             ->and(fn () => app(ReverseProductionBatch::class)->execute($reversed))->toThrow(DomainException::class);
     });
 
@@ -373,8 +372,7 @@ describe('cancelling', function () {
 
         expect($cancelled->status)->toBe(BatchStatus::Cancelled)
             ->and($cancelled->allocations()->count())->toBe(0)
-            ->and($cancelled->outputs->pluck('legacy_bottle_position_id')->filter()->all())->toBe([])
-            ->and(BottlePosition::where('bottle_id', $this->run->id)->count())->toBe(0)
+            ->and($cancelled->outputs)->not->toBeEmpty()
             ->and(StockDocument::count())->toBe($documents);
     })->with([
         'draft' => [fn () => blendBatch()],

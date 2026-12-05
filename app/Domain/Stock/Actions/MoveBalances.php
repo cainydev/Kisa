@@ -51,7 +51,7 @@ class MoveBalances
                 fromLocationId: $balance->location_id,
                 toLocationId: $destination->id,
                 lotId: $balance->lot_id,
-                bagId: $balance->bag_id,
+                containerId: $balance->container_id,
             ))
             ->values()
             ->all();
@@ -76,7 +76,7 @@ class MoveBalances
     /**
      * Positive balances at one internal location, filtered by lot, container or delivery.
      *
-     * @param  array{lot_id?: int, bag_id?: int, bag_ids?: list<int>}  $scope
+     * @param  array{lot_id?: int, container_id?: int, container_ids?: list<int>}  $scope
      * @return Collection<int, StockBalance>
      */
     public static function positiveAt(LocationCode $location, array $scope): Collection
@@ -85,8 +85,8 @@ class MoveBalances
             ->where('location_id', StockLocation::byCode($location)->id)
             ->where('quantity_on_hand', '>', 0)
             ->when(isset($scope['lot_id']), fn ($query) => $query->where('lot_id', $scope['lot_id']))
-            ->when(isset($scope['bag_id']), fn ($query) => $query->where('bag_id', $scope['bag_id']))
-            ->when(isset($scope['bag_ids']), fn ($query) => $query->whereIn('bag_id', $scope['bag_ids']))
+            ->when(isset($scope['container_id']), fn ($query) => $query->where('container_id', $scope['container_id']))
+            ->when(isset($scope['container_ids']), fn ($query) => $query->whereIn('container_id', $scope['container_ids']))
             ->orderBy('balance_key')
             ->get();
     }

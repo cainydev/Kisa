@@ -9,9 +9,9 @@ use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Exceptions\InsufficientStockException;
 use App\Domain\Stock\Models\StockBalance;
+use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockLocation;
 use App\Domain\Stock\Support\Thousandths;
-use App\Models\Bag;
 use DomainException;
 use Illuminate\Support\Facades\DB;
 
@@ -41,9 +41,9 @@ class AllocateContainersToBatch
                 throw new DomainException("Rohstoff #{$itemId} gehört nicht zum Rezept dieses Ansatzes.");
             }
 
-            $bagIds = array_map(fn (AllocationInput $input): int => $input->bagId, $allocations);
+            $containerIds = array_map(fn (AllocationInput $input): int => $input->containerId, $allocations);
 
-            if (count($bagIds) !== count(array_unique($bagIds))) {
+            if (count($containerIds) !== count(array_unique($containerIds))) {
                 throw new DomainException('Jedes Gebinde kann nur einmal pro Rohstoff zugewiesen werden.');
             }
 
@@ -58,17 +58,17 @@ class AllocateContainersToBatch
                     throw new DomainException('Die geplante Menge darf nicht negativ und die tatsächliche Menge muss positiv sein.');
                 }
 
-                $bag = Bag::withTrashed()->with('lot')->findOrFail($input->bagId);
+                $container = StockContainer::query()->with('lot')->findOrFail($input->containerId);
 
-                if ($bag->lot->item_id !== $itemId) {
-                    throw new DomainException("Gebinde #{$bag->id} enthält nicht Rohstoff #{$itemId}.");
+                if ($container->lot->item_id !== $itemId) {
+                    throw new DomainException("Gebinde #{$container->id} enthält nicht Rohstoff #{$itemId}.");
                 }
 
-                if (! $bag->lot->status->canConsume()) {
-                    throw new DomainException("Charge {$bag->lot->supplier_lot_number} ist nicht freigegeben ({$bag->lot->status->value}).");
+                if (! $container->lot->status->canConsume()) {
+                    throw new DomainException("Charge {$container->lot->supplier_lot_number} ist nicht freigegeben ({$container->lot->status->value}).");
                 }
 
-                $onHand = StockBalance::where('balance_key', StockBalance::makeKey($warehouse->id, $itemId, $bag->lot_id, $bag->id))
+                $onHand = StockBalance::where('balance_key', StockBalance::makeKey($warehouse->id, $itemId, $container->lot_id, $container->id))
                     ->value('quantity_on_hand');
                 $available = Thousandths::parse($onHand ?? 0);
 
@@ -76,18 +76,18 @@ class AllocateContainersToBatch
                     throw new InsufficientStockException(
                         itemId: $itemId,
                         locationCode: LocationCode::Warehouse->value,
-                        lotId: $bag->lot_id,
-                        bagId: $bag->id,
+                        lotId: $container->lot_id,
+                        containerId: $container->id,
                         available: Thousandths::format($available),
                         requested: Thousandths::format($actual),
                     );
                 }
 
                 $rows[] = [
-                    'allocation_key' => BatchAllocation::makeKey($batch->id, $itemId, $bag->lot_id, $bag->id),
+                    'allocation_key' => BatchAllocation::makeKey($batch->id, $itemId, $container->lot_id, $container->id),
                     'item_id' => $itemId,
-                    'lot_id' => $bag->lot_id,
-                    'bag_id' => $bag->id,
+                    'lot_id' => $container->lot_id,
+                    'container_id' => $container->id,
                     'planned_quantity' => Thousandths::format($planned),
                     'actual_quantity' => Thousandths::format($actual),
                 ];
@@ -103,7 +103,7 @@ class AllocateContainersToBatch
                 $batch->update(['status' => BatchStatus::InProgress]);
             }
 
-            return $batch->fresh(['allocations.lot', 'allocations.bag']);
+            return $batch->fresh(['allocations.lot', 'allocations.container']);
         });
     }
 }

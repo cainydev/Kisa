@@ -32,8 +32,8 @@ class HerbBlendTemplate extends AbstractLabelTemplate
     public function pages(): array
     {
         return [
-            'front' => 'labels.templates.herb-blend-front',
-            'back' => 'labels.templates.herb-blend-back',
+            'front' => 'labels.templates.blend-front',
+            'back' => 'labels.templates.blend-back',
         ];
     }
 

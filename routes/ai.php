@@ -8,7 +8,7 @@ use Laravel\Mcp\Facades\Mcp;
 | MCP Server
 |--------------------------------------------------------------------------
 |
-| The KISA MCP server exposes the domain (herbs, suppliers, certificates,
+| The KISA MCP server exposes the domain (materials, suppliers, certificates,
 | deliveries, products, variants) to LLM chatbot clients. It is protected with
 | OAuth 2.1 via Laravel Passport: oauthRoutes() advertises the OAuth discovery
 | and dynamic client-registration endpoints, and the server itself is behind

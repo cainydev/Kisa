@@ -1,30 +1,31 @@
 <?php
 
+use App\Domain\Catalog\Models\Item;
+use App\Domain\Stock\Actions\CloseEmptyContainer;
+use App\Domain\Stock\Models\StockContainer;
 use App\Mcp\Servers\KisServer;
+use App\Mcp\Tools\CloseContainersTool;
 use App\Mcp\Tools\CreateCertificateTool;
 use App\Mcp\Tools\CreateControlBodyTool;
 use App\Mcp\Tools\CreateDeliveryTool;
-use App\Mcp\Tools\CreateHerbTool;
+use App\Mcp\Tools\CreateItemTool;
 use App\Mcp\Tools\CreateProductTool;
 use App\Mcp\Tools\CreateSupplierTool;
-use App\Mcp\Tools\DiscardBagsTool;
-use App\Mcp\Tools\FindBagsByHerbTool;
+use App\Mcp\Tools\FindContainerByLotTool;
+use App\Mcp\Tools\FindContainersByItemTool;
 use App\Mcp\Tools\GetDeliveryTool;
-use App\Mcp\Tools\GetHerbTool;
+use App\Mcp\Tools\GetItemTool;
 use App\Mcp\Tools\ListControlBodiesTool;
-use App\Mcp\Tools\ListHerbsTool;
+use App\Mcp\Tools\ListItemsTool;
 use App\Mcp\Tools\ListSuppliersTool;
 use App\Mcp\Tools\RequestUploadUrlTool;
-use App\Models\Bag;
 use App\Models\BioInspector;
 use App\Models\Certificate;
 use App\Models\Delivery;
-use App\Models\Herb;
 use App\Models\Product;
 use App\Models\ProductType;
 use App\Models\Supplier;
 use App\Models\User;
-use App\Services\Traceability\CertificateSnapshotter;
 
 beforeEach(function () {
     User::create([
@@ -35,68 +36,63 @@ beforeEach(function () {
 });
 
 /**
- * Create an active (non-discarded) bag for a herb, defeating the factory's
- * random afterCreating discard so tests are deterministic.
+ * An open container of the material with the given stock booked.
  */
-function activeBag(Herb $herb, array $attributes = []): Bag
+function openContainer(Item $material, string $charge, int $grams = 1000): StockContainer
 {
-    $bag = Bag::factory()->create(['herb_id' => $herb->id, ...$attributes]);
-
-    if ($bag->trashed()) {
-        $bag->restore();
-    }
-
-    return $bag;
+    return receivedOn('2026-04-01', [[$material, $charge, $grams]])->first();
 }
 
-describe('herbs', function () {
-    it('lists herbs with their stock', function () {
+describe('items', function () {
+    it('lists materials with their live stock and supplier', function () {
         $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
-        Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
+        $material = Item::factory()->create(['name' => 'Material A', 'default_supplier_id' => $supplier->id]);
+        openContainer($material, 'L-1', 2500);
 
-        KisServer::tool(ListHerbsTool::class, [])
+        KisServer::tool(ListItemsTool::class, [])
             ->assertOk()
             ->assertSee('Material A')
+            ->assertSee('2.50 kg')
             ->assertSee('Alpha Supply');
     });
 
-    it('resolves a herb by name', function () {
-        Herb::factory()->create(['name' => 'Material H', 'fullname' => 'Pfefferminzblätter']);
+    it('resolves a material by name', function () {
+        Item::factory()->create(['name' => 'Material H', 'full_name' => 'Material H Leaves']);
 
-        KisServer::tool(GetHerbTool::class, ['herb' => 'Material H'])
+        KisServer::tool(GetItemTool::class, ['item' => 'Material H'])
             ->assertOk()
-            ->assertSee('Pfefferminzblätter');
+            ->assertSee('Material H Leaves');
     });
 
-    it('errors clearly when the herb is not found', function () {
-        KisServer::tool(GetHerbTool::class, ['herb' => 'Nichtvorhanden'])
+    it('errors clearly when the material is not found', function () {
+        KisServer::tool(GetItemTool::class, ['item' => 'Nichtvorhanden'])
             ->assertHasErrors();
     });
 
-    it('creates a herb and links its supplier', function () {
-        $supplier = Supplier::factory()->create(['shortname' => 'Dragonspice']);
+    it('creates a material and links its default supplier', function () {
+        $supplier = Supplier::factory()->create(['shortname' => 'Beta Supply']);
 
-        KisServer::tool(CreateHerbTool::class, [
+        KisServer::tool(CreateItemTool::class, [
             'name' => 'Material C',
-            'fullname' => 'Material C Leaves',
-            'supplier' => 'Dragonspice',
+            'full_name' => 'Material C Leaves',
+            'supplier' => 'Beta Supply',
         ])->assertOk()->assertSee('Material C');
 
-        $this->assertDatabaseHas('herbs', ['name' => 'Material C', 'supplier_id' => $supplier->id]);
+        $this->assertDatabaseHas('items', ['name' => 'Material C', 'full_name' => 'Material C Leaves', 'default_supplier_id' => $supplier->id, 'type' => 'raw_material']);
     });
 
-    it('rejects a duplicate herb', function () {
-        Herb::factory()->create(['name' => 'Material D']);
+    it('rejects a duplicate material', function () {
+        Item::factory()->create(['name' => 'Material D']);
 
-        KisServer::tool(CreateHerbTool::class, ['name' => 'Material D'])
+        KisServer::tool(CreateItemTool::class, ['name' => 'Material D'])
             ->assertHasErrors();
     });
 
-    it('errors on an unknown supplier without writing the herb', function () {
-        KisServer::tool(CreateHerbTool::class, ['name' => 'Material I', 'supplier' => 'DoesNotExist'])
+    it('errors on an unknown supplier without writing the material', function () {
+        KisServer::tool(CreateItemTool::class, ['name' => 'Material I', 'supplier' => 'DoesNotExist'])
             ->assertHasErrors();
 
-        $this->assertDatabaseMissing('herbs', ['name' => 'Material I']);
+        $this->assertDatabaseMissing('items', ['name' => 'Material I']);
     });
 });
 
@@ -275,7 +271,7 @@ describe('certificates', function () {
 });
 
 describe('deliveries', function () {
-    it('creates bags and freezes the covering certificate', function () {
+    it('creates containers and freezes the covering certificate', function () {
         $inspector = BioInspector::factory()->create(['label' => 'DE-ÖKO-001', 'company' => 'Kiwa']);
         $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
         Certificate::factory()->for($supplier)->create([
@@ -285,13 +281,13 @@ describe('deliveries', function () {
             'valid_until' => '2027-01-01',
             'issued_at' => '2025-01-01',
         ]);
-        Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
+        Item::factory()->create(['name' => 'Material A', 'default_supplier_id' => $supplier->id]);
 
         KisServer::tool(CreateDeliveryTool::class, [
             'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-05-01',
-            'bags' => [
-                ['herb' => 'Material A', 'charge' => 'CH-100', 'size_grams' => 5000, 'bio' => true],
+            'containers' => [
+                ['item' => 'Material A', 'charge' => 'CH-100', 'size_grams' => 5000, 'bio' => true],
             ],
         ])->assertOk()->assertSee('CERT-2025')->assertSee('CH-100');
 
@@ -300,18 +296,18 @@ describe('deliveries', function () {
         expect($delivery)->not->toBeNull()
             ->and($delivery->frozenOekoCode())->toBe('DE-ÖKO-001');
 
-        $this->assertDatabaseHas('bags', ['delivery_id' => $delivery->id, 'charge' => 'CH-100']);
+        $this->assertDatabaseHas('stock_containers', ['delivery_id' => $delivery->id, 'charge' => 'CH-100']);
     });
 
     it('warns when no certificate covers the delivery date', function () {
         $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
-        Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
+        Item::factory()->create(['name' => 'Material A', 'default_supplier_id' => $supplier->id]);
 
         KisServer::tool(CreateDeliveryTool::class, [
             'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-05-01',
-            'bags' => [
-                ['herb' => 'Material A', 'charge' => 'CH-200', 'size_grams' => 3000],
+            'containers' => [
+                ['item' => 'Material A', 'charge' => 'CH-200', 'size_grams' => 3000],
             ],
         ])->assertOk()->assertSee('Kein gültiges Zertifikat');
 
@@ -319,25 +315,25 @@ describe('deliveries', function () {
 
         expect($delivery->frozenOekoCode())->toBeNull();
 
-        $this->assertDatabaseHas('bags', ['delivery_id' => $delivery->id, 'charge' => 'CH-200']);
+        $this->assertDatabaseHas('stock_containers', ['delivery_id' => $delivery->id, 'charge' => 'CH-200']);
     });
 
-    it('fails before writing anything when a herb is unknown', function () {
+    it('fails before writing anything when a material is unknown', function () {
         Supplier::factory()->create(['shortname' => 'Alpha Supply']);
 
         KisServer::tool(CreateDeliveryTool::class, [
             'supplier' => 'Alpha Supply',
             'delivered_date' => '2026-05-01',
-            'bags' => [
-                ['herb' => 'Unknown Material', 'charge' => 'CH-300', 'size_grams' => 1000],
+            'containers' => [
+                ['item' => 'Unknown Material', 'charge' => 'CH-300', 'size_grams' => 1000],
             ],
         ])->assertHasErrors();
 
         $this->assertDatabaseCount('deliveries', 0);
-        $this->assertDatabaseMissing('bags', ['charge' => 'CH-300']);
+        $this->assertDatabaseMissing('stock_containers', ['charge' => 'CH-300']);
     });
 
-    it('shows the bags and the frozen certificate', function () {
+    it('shows the containers and the frozen certificate', function () {
         $inspector = BioInspector::factory()->create(['label' => 'DE-ÖKO-001']);
         $supplier = Supplier::factory()->create(['shortname' => 'Alpha Supply']);
         Certificate::factory()->for($supplier)->create([
@@ -347,18 +343,8 @@ describe('deliveries', function () {
             'valid_until' => '2027-01-01',
             'issued_at' => '2025-01-01',
         ]);
-        $herb = Herb::factory()->create(['name' => 'Material A', 'supplier_id' => $supplier->id]);
-        $delivery = Delivery::create([
-            'supplier_id' => $supplier->id,
-            'user_id' => User::first()->id,
-            'delivered_date' => '2026-05-01',
-            'bio_inspection' => ['approved' => true],
-        ]);
-        $delivery->bags()->create([
-            'herb_id' => $herb->id, 'charge' => 'CH-999', 'size' => 4000, 'bio' => true,
-            'specification' => '', 'bestbefore' => now()->addYear(),
-        ]);
-        app(CertificateSnapshotter::class)->snapshotFromSupplier($delivery);
+        $material = Item::factory()->create(['name' => 'Material A', 'default_supplier_id' => $supplier->id]);
+        $delivery = receivedOn('2026-05-01', [[$material, 'CH-999', 4000]], $supplier)->first()->delivery;
 
         KisServer::tool(GetDeliveryTool::class, ['delivery_id' => $delivery->id])
             ->assertOk()
@@ -370,13 +356,13 @@ describe('deliveries', function () {
 describe('products', function () {
     it('creates a product with a recipe', function () {
         $type = ProductType::create(['name' => 'Single', 'compound' => false]);
-        Herb::factory()->create(['name' => 'Material A']);
+        Item::factory()->create(['name' => 'Material A']);
 
         KisServer::tool(CreateProductTool::class, [
             'name' => 'Product A',
             'type' => 'Single',
             'recipe' => [
-                ['herb' => 'Material A', 'percentage' => 100],
+                ['item' => 'Material A', 'percentage' => 100],
             ],
         ])->assertOk()->assertSee('Product A');
 
@@ -384,20 +370,20 @@ describe('products', function () {
 
         expect($product)->not->toBeNull()
             ->and($product->product_type_id)->toBe($type->id)
-            ->and($product->herbs()->count())->toBe(1);
+            ->and($product->recipeMaterials()->pluck('name')->all())->toBe(['Material A']);
     });
 
     it('rejects a recipe that does not sum to 100 without creating the product', function () {
         ProductType::create(['name' => 'Blend', 'compound' => true]);
-        Herb::factory()->create(['name' => 'Material A']);
-        Herb::factory()->create(['name' => 'Material B']);
+        Item::factory()->create(['name' => 'Material A']);
+        Item::factory()->create(['name' => 'Material B']);
 
         KisServer::tool(CreateProductTool::class, [
             'name' => 'Half Blend',
             'type' => 'Blend',
             'recipe' => [
-                ['herb' => 'Material A', 'percentage' => 30],
-                ['herb' => 'Material B', 'percentage' => 40],
+                ['item' => 'Material A', 'percentage' => 30],
+                ['item' => 'Material B', 'percentage' => 40],
             ],
         ])->assertHasErrors(['Product not created: Recipe shares must sum to 100 %, got 70.000 %.']);
 
@@ -405,26 +391,26 @@ describe('products', function () {
     });
 });
 
-describe('bags', function () {
-    it('lists active bags only by default', function () {
-        $herb = Herb::factory()->create(['name' => 'Material C']);
-        activeBag($herb, ['charge' => 'AKTIV1']);
-        activeBag($herb, ['charge' => 'WEG1'])->discard();
+describe('containers', function () {
+    it('lists open containers only by default', function () {
+        $material = Item::factory()->create(['name' => 'Material C']);
+        openContainer($material, 'AKTIV1');
+        app(CloseEmptyContainer::class)->execute(openContainer($material, 'WEG1'));
 
-        KisServer::tool(FindBagsByHerbTool::class, ['herb' => 'Material C'])
+        KisServer::tool(FindContainersByItemTool::class, ['item' => 'Material C'])
             ->assertOk()
             ->assertSee('AKTIV1')
             ->assertDontSee('WEG1');
     });
 
-    it('includes discarded bags when asked', function () {
-        $herb = Herb::factory()->create(['name' => 'Material D']);
-        activeBag($herb, ['charge' => 'AKTIV2']);
-        activeBag($herb, ['charge' => 'WEG2'])->discard();
+    it('includes closed containers when asked', function () {
+        $material = Item::factory()->create(['name' => 'Material D']);
+        openContainer($material, 'AKTIV2');
+        app(CloseEmptyContainer::class)->execute(openContainer($material, 'WEG2'));
 
-        KisServer::tool(FindBagsByHerbTool::class, [
-            'herb' => 'Material D',
-            'include_discarded' => true,
+        KisServer::tool(FindContainersByItemTool::class, [
+            'item' => 'Material D',
+            'include_closed' => true,
         ])
             ->assertOk()
             ->assertSee('AKTIV2')
@@ -432,44 +418,54 @@ describe('bags', function () {
             ->assertSee('ENTSORGT');
     });
 
-    it('errors when the herb is unknown', function () {
-        KisServer::tool(FindBagsByHerbTool::class, ['herb' => 'Gibtsnicht'])
+    it('errors when the material is unknown', function () {
+        KisServer::tool(FindContainersByItemTool::class, ['item' => 'Gibtsnicht'])
             ->assertHasErrors();
     });
 
-    it('discards multiple bags by id', function () {
-        $herb = Herb::factory()->create(['name' => 'Material F']);
-        $a = activeBag($herb);
-        $b = activeBag($herb);
+    it('finds containers by lot number', function () {
+        openContainer(Item::factory()->create(['name' => 'Material E']), 'LOT-77', 1500);
 
-        KisServer::tool(DiscardBagsTool::class, ['bag_ids' => [$a->id, $b->id]])
+        KisServer::tool(FindContainerByLotTool::class, ['charge' => 'LOT-7'])
+            ->assertOk()
+            ->assertSee('Material E')
+            ->assertSee('1.50 kg/1.50 kg');
+    });
+
+    it('closes multiple containers by id', function () {
+        $material = Item::factory()->create(['name' => 'Material F']);
+        $a = openContainer($material, 'F-1');
+        $b = openContainer($material, 'F-2');
+
+        KisServer::tool(CloseContainersTool::class, ['container_ids' => [$a->id, $b->id]])
             ->assertOk()
             ->assertSee('Entsorgt (2)');
 
-        expect($a->fresh()->trashed())->toBeTrue()
-            ->and($b->fresh()->trashed())->toBeTrue();
+        expect($a->fresh()->isOpen())->toBeFalse()
+            ->and($b->fresh()->isOpen())->toBeFalse()
+            ->and(containerOnHand($a))->toBe('0.000');
     });
 
-    it('skips bags that are unknown or already discarded', function () {
-        $herb = Herb::factory()->create(['name' => 'Material G']);
-        $active = activeBag($herb);
-        $already = activeBag($herb);
-        $already->discard();
+    it('skips containers that are unknown or already closed', function () {
+        $material = Item::factory()->create(['name' => 'Material G']);
+        $active = openContainer($material, 'G-1');
+        $already = openContainer($material, 'G-2');
+        app(CloseEmptyContainer::class)->execute($already);
 
-        KisServer::tool(DiscardBagsTool::class, [
-            'bag_ids' => [$active->id, $already->id, 999999],
+        KisServer::tool(CloseContainersTool::class, [
+            'container_ids' => [$active->id, $already->id, 999999],
         ])
             ->assertOk()
             ->assertSee('Entsorgt (1)')
             ->assertSee('Übersprungen (2)')
-            ->assertSee('bereits entsorgt')
+            ->assertSee('bereits Entsorgt')
             ->assertSee('nicht gefunden');
 
-        expect($active->fresh()->trashed())->toBeTrue();
+        expect($active->fresh()->isOpen())->toBeFalse();
     });
 
-    it('errors when nothing could be discarded', function () {
-        KisServer::tool(DiscardBagsTool::class, ['bag_ids' => [999999]])
+    it('errors when nothing could be closed', function () {
+        KisServer::tool(CloseContainersTool::class, ['container_ids' => [999999]])
             ->assertHasErrors();
     });
 });

@@ -3,7 +3,6 @@
 namespace App\Domain\Production\Models;
 
 use App\Domain\Catalog\Models\Item;
-use App\Models\BottlePosition;
 use App\Models\Variant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -61,10 +60,5 @@ class BatchOutput extends Model
     public function variant(): BelongsTo
     {
         return $this->belongsTo(Variant::class);
-    }
-
-    public function legacyPosition(): BelongsTo
-    {
-        return $this->belongsTo(BottlePosition::class, 'legacy_bottle_position_id');
     }
 }

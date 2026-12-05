@@ -13,7 +13,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Tool;
 
-#[Description('Replace a product\'s entire recipe with the given herbs and percentages. Every herb must already exist and the percentages must sum to 100. Publishes a new recipe version; an unchanged recipe keeps the current version.')]
+#[Description('Replace a product\'s entire recipe with the given materials and percentages. Every material must already exist and the percentages must sum to 100. Publishes a new recipe version; an unchanged recipe keeps the current version.')]
 class SetProductRecipeTool extends Tool
 {
     use ResolvesEntities;
@@ -23,11 +23,11 @@ class SetProductRecipeTool extends Tool
         $validated = $request->validate([
             'product' => 'required|string',
             'recipe' => 'required|array|min:1',
-            'recipe.*.herb' => 'required|string',
+            'recipe.*.item' => 'required|string',
             'recipe.*.percentage' => 'required|numeric|min:0|max:100',
         ], [
             'product.required' => 'Provide the product (name or id).',
-            'recipe.required' => 'Provide the recipe as a list of {herb, percentage}.',
+            'recipe.required' => 'Provide the recipe as a list of {item, percentage}.',
         ]);
 
         $product = $this->resolveProduct($validated['product']);
@@ -37,11 +37,11 @@ class SetProductRecipeTool extends Tool
 
         $lines = [];
         foreach ($validated['recipe'] as $i => $row) {
-            $herb = $this->resolveHerb($row['herb']);
-            if ($herb === null) {
-                return Response::error('Recipe row '.($i + 1).": no herb found matching \"{$row['herb']}\".");
+            $item = $this->resolveItem($row['item']);
+            if ($item === null) {
+                return Response::error('Recipe row '.($i + 1).": no material found matching \"{$row['item']}\".");
             }
-            $lines[] = new RecipeLineInput($herb->item_id, $row['percentage']);
+            $lines[] = new RecipeLineInput($item->id, $row['percentage']);
         }
 
         $actor = $request->user();
@@ -68,7 +68,7 @@ class SetProductRecipeTool extends Tool
     {
         return [
             'product' => $schema->string()->description('Product name or numeric id.')->required(),
-            'recipe' => $schema->array()->description('The full new recipe: list of {herb (name/id), percentage (0–100)}.')->required(),
+            'recipe' => $schema->array()->description('The full new recipe: list of {item (material name/id), percentage (0–100)}.')->required(),
         ];
     }
 }
