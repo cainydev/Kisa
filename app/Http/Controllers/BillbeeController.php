@@ -57,8 +57,13 @@ class BillbeeController extends Controller
 
         if ($variants->isEmpty()) {
             try {
-                $billbeeProduct = Billbee::products()->getProduct($productId);
-                $variants = Variant::where('sku', $billbeeProduct->data->sku)->get();
+                $billbeeProduct = Billbee::products()->findOrNull($productId);
+
+                if ($billbeeProduct?->sku === null) {
+                    return response('Product not found', 400);
+                }
+
+                $variants = Variant::where('sku', $billbeeProduct->sku)->get();
             } catch (Exception) {
                 return response('Product not found', 400);
             }

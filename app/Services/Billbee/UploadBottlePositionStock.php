@@ -4,7 +4,7 @@ namespace App\Services\Billbee;
 
 use App\Facades\Billbee;
 use App\Models\BottlePosition;
-use BillbeeDe\BillbeeAPI\Exception\QuotaExceededException;
+use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Stock;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -18,7 +18,7 @@ use Throwable;
 class UploadBottlePositionStock
 {
     /**
-     * @throws QuotaExceededException
+     * @throws RateLimitException
      */
     public function handle(BottlePosition $position): StockUploadResult
     {
@@ -61,8 +61,8 @@ class UploadBottlePositionStock
                 $stock->newQuantity = $stock->oldQuantity + $position->count;
                 $stock->reason = "Einlagerung {$position->charge}";
 
-                $response = Billbee::products()->updateStock($stock);
-                $newStock = $response->data->currentStock;
+                $result = Billbee::products()->updateStock($stock);
+                $newStock = $result->currentStock;
 
                 $position->variant->update(['stock' => $newStock]);
                 $position->update(['uploaded' => true]);
@@ -73,7 +73,7 @@ class UploadBottlePositionStock
                     (int) $newStock,
                 );
             });
-        } catch (QuotaExceededException $e) {
+        } catch (RateLimitException $e) {
             throw $e;
         } catch (Throwable $e) {
             return new StockUploadResult(

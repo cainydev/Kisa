@@ -2,13 +2,13 @@
 
 namespace App\Facades;
 
-use BillbeeDe\BillbeeAPI\Client;
+use BillbeeDe\BillbeeAPI\Billbee as BillbeeClient;
 use Illuminate\Support\Facades\Facade;
 
 class Billbee extends Facade
 {
     protected static function getFacadeAccessor(): string
     {
-        return Client::class;
+        return BillbeeClient::class;
     }
 }

@@ -1,43 +1,58 @@
 <?php
 
 use App\Facades\Billbee;
-use BillbeeDe\BillbeeAPI\ClientInterface;
-use BillbeeDe\BillbeeAPI\Endpoint\OrdersEndpoint;
-use BillbeeDe\BillbeeAPI\Model\PagingInformation;
-use BillbeeDe\BillbeeAPI\Response\GetOrdersResponse;
+use BillbeeDe\BillbeeAPI\Billbee as BillbeeClient;
+use BillbeeDe\BillbeeAPI\Config;
+use Nyholm\Psr7\Response;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 
 /**
- * Swap the Billbee facade for a stub whose orders() endpoint always answers
- * with the given response, so the command never touches the network.
+ * Swap the Billbee facade for a real v4 SDK client backed by an in-memory
+ * PSR-18 transport that always returns the given JSON payload, so the command
+ * never touches the network.
  *
- * The SDK's Client is final and its ClientInterface only declares the HTTP
- * verbs, not orders(), so there is no seam to mock the endpoint accessor
- * directly. Instead we build a real OrdersEndpoint over a mocked transport.
+ * @param  array<string, mixed>  $payload
  */
-function fakeBillbeeOrders(GetOrdersResponse $response): void
+function fakeBillbeeOrders(array $payload): void
 {
-    $transport = Mockery::mock(ClientInterface::class);
-    $transport->shouldReceive('get')->andReturn($response);
+    $json = json_encode($payload, JSON_THROW_ON_ERROR);
 
-    $endpoint = new OrdersEndpoint($transport);
-
-    Billbee::swap(new class($endpoint)
+    $http = new class($json) implements ClientInterface
     {
-        public function __construct(private OrdersEndpoint $endpoint) {}
+        public function __construct(private string $body) {}
 
-        public function orders(): OrdersEndpoint
+        public function sendRequest(RequestInterface $request): ResponseInterface
         {
-            return $this->endpoint;
+            return new Response(200, ['Content-Type' => 'application/json'], $this->body);
         }
-    });
+    };
+
+    $client = new BillbeeClient(
+        new Config(
+            username: 'test',
+            apiPassword: 'test',
+            apiKey: 'test',
+            requestsPerMinute: null,
+        ),
+        httpClient: $http,
+    );
+
+    Billbee::swap($client);
 }
 
 describe('billbee:orders', function () {
     beforeEach(function () {
-        fakeBillbeeOrders(new GetOrdersResponse(
-            paging: new PagingInformation(page: 1, totalPages: 0, totalRows: 0, pageSize: 100),
-            data: [],
-        ));
+        fakeBillbeeOrders([
+            'Paging' => [
+                'Page' => 1,
+                'TotalPages' => 0,
+                'TotalRows' => 0,
+                'PageSize' => 100,
+            ],
+            'Data' => [],
+        ]);
     });
 
     it('exits cleanly when no orders match the window', function () {

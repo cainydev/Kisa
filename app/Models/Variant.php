@@ -8,7 +8,7 @@ use App\Domain\Catalog\Enums\UnitOfMeasure;
 use App\Domain\Catalog\Models\Item;
 use App\Facades\Billbee;
 use App\Support\Stats\VariantStats;
-use BillbeeDe\BillbeeAPI\Exception\QuotaExceededException;
+use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Product as BillbeeProduct;
 use BillbeeDe\BillbeeAPI\Type\ProductLookupBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -58,8 +58,8 @@ class Variant extends Model
                     $variant->ean = $billbeeProduct->ean;
                     $variant->saveQuietly();
                 }
-            } catch (QuotaExceededException $e) {
-                Log::warning("Billbee quota exceeded while initializing variant {$variant->id}: {$e->getMessage()}");
+            } catch (RateLimitException $e) {
+                Log::warning("Billbee rate limit exceeded while initializing variant {$variant->id}: {$e->getMessage()}");
             } catch (Throwable $e) {
                 Log::error("Error initializing variant {$variant->id} with Billbee: {$e->getMessage()}");
             }
@@ -69,7 +69,7 @@ class Variant extends Model
     /**
      * Try to find the billbee product.
      *
-     * @throws QuotaExceededException
+     * @throws RateLimitException
      */
     public function fetchBillbeeProduct(): ?BillbeeProduct
     {
@@ -77,11 +77,8 @@ class Variant extends Model
 
         if ($this->billbee_id) {
             try {
-                $response = Billbee::products()->getProduct($this->billbee_id);
-                if ($response->errorCode === 0 && $response->data !== null) {
-                    $billbeeProductData = $response->data;
-                }
-            } catch (QuotaExceededException $e) {
+                $billbeeProductData = Billbee::products()->findOrNull($this->billbee_id);
+            } catch (RateLimitException $e) {
                 throw $e;
             } catch (Throwable $e) {
                 Log::warning("Error fetching Billbee product by ID {$this->billbee_id} for variant {$this->id}: {$e->getMessage()}");
@@ -90,18 +87,18 @@ class Variant extends Model
 
         if ($billbeeProductData === null && $this->sku) {
             try {
-                $response = Billbee::products()->getProduct($this->sku, ProductLookupBy::SKU);
-                if ($response->errorCode === 0 && $response->data !== null) {
-                    $billbeeProductData = $response->data;
-                    $this->billbee_id = $billbeeProductData->id; // Set/update billbee_id
+                $billbeeProductData = Billbee::products()->findOrNull($this->sku, ProductLookupBy::SKU);
+
+                if ($billbeeProductData !== null) {
+                    $this->billbee_id = $billbeeProductData->id;
                     $this->saveQuietly();
                 } else {
-                    Log::info("Billbee product not found by SKU {$this->sku} for variant {$this->id}. Error code: {$response->errorCode}");
+                    Log::info("Billbee product not found by SKU {$this->sku} for variant {$this->id}.");
 
                     return null;
                 }
-            } catch (QuotaExceededException $e) {
-                throw $e; // Re-throw
+            } catch (RateLimitException $e) {
+                throw $e;
             } catch (Throwable $e) {
                 Log::error("Error fetching Billbee product by SKU {$this->sku} for variant {$this->id}: {$e->getMessage()}");
 

@@ -2,10 +2,10 @@
 
 namespace App\Providers;
 
-use Exception;
 use App\Settings\BillbeeSettings;
-use BillbeeDe\BillbeeAPI\Client;
-use BillbeeDe\BillbeeAPI\ClientConfiguration;
+use BillbeeDe\BillbeeAPI\Billbee;
+use BillbeeDe\BillbeeAPI\Config;
+use Exception;
 use Illuminate\Contracts\Support\DeferrableProvider;
 use Illuminate\Support\ServiceProvider;
 
@@ -16,7 +16,7 @@ class BillbeeServiceProvider extends ServiceProvider implements DeferrableProvid
      */
     public function register(): void
     {
-        $this->app->singleton(Client::class, function ($app) {
+        $this->app->singleton(Billbee::class, function ($app): Billbee {
             $settings = $app->make(BillbeeSettings::class);
 
             $user = $settings->username ?? config('services.billbee.username');
@@ -27,7 +27,12 @@ class BillbeeServiceProvider extends ServiceProvider implements DeferrableProvid
                 throw new Exception('Billbee API credentials are missing.');
             }
 
-            return new Client(ClientConfiguration::create($user, $apiPassword, $apiKey));
+            return new Billbee(new Config(
+                username: $user,
+                apiPassword: $apiPassword,
+                apiKey: $apiKey,
+                logger: $app->make('log'),
+            ));
         });
     }
 
@@ -38,6 +43,6 @@ class BillbeeServiceProvider extends ServiceProvider implements DeferrableProvid
      */
     public function provides(): array
     {
-        return [Client::class];
+        return [Billbee::class];
     }
 }

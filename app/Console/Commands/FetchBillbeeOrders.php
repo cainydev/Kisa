@@ -6,10 +6,11 @@ use App\Facades\Billbee;
 use App\Models\Order;
 use App\Models\Variant;
 use App\Services\VariantStatisticsService;
-use BillbeeDe\BillbeeAPI\Exception\QuotaExceededException;
+use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Order as BillbeeOrder;
 use BillbeeDe\BillbeeAPI\Model\OrderItem as BillbeeOrderItem;
 use BillbeeDe\BillbeeAPI\Model\Payment;
+use BillbeeDe\BillbeeAPI\Query\OrderQuery;
 use BillbeeDe\BillbeeAPI\Type\ProductLookupBy;
 use Exception;
 use Illuminate\Console\Command;
@@ -73,9 +74,13 @@ class FetchBillbeeOrders extends Command implements Isolatable
 
         $this->preloadVariants();
 
+        $baseQuery = (new OrderQuery)
+            ->pageSize($pageSize)
+            ->minOrderDate($minOrderDate);
+
         try {
-            $firstResponse = Billbee::orders()->getOrders($page, $pageSize, $minOrderDate);
-            $totalRows = $firstResponse->paging->totalRows ?? count($firstResponse->data);
+            $firstResponse = Billbee::orders()->where($baseQuery->page($page))->page();
+            $totalRows = $firstResponse->paging->totalRows ?? $firstResponse->count();
             $totalPages = $firstResponse->paging->totalPages ?? 1;
 
             $this->components->twoColumnDetail('Total orders', (string) $totalRows);
@@ -101,16 +106,17 @@ class FetchBillbeeOrders extends Command implements Isolatable
 
                     $response = ($page === 1 && isset($firstResponse))
                         ? $firstResponse
-                        : Billbee::orders()->getOrders($page, $pageSize, $minOrderDate);
+                        : Billbee::orders()->where($baseQuery->page($page))->page();
 
+                    $orders = $response->all();
                     $batchStart = microtime(true);
-                    $this->processBatch($response->data, $bar, $page, $totalPages);
+                    $this->processBatch($orders, $bar, $page, $totalPages);
                     $batchMs = (int) ((microtime(true) - $batchStart) * 1000);
 
                     if ($this->getOutput()->isVerbose()) {
                         $bar->clear();
                         $this->components->twoColumnDetail(
-                            "page {$page}/{$totalPages} — ".count($response->data).' orders',
+                            "page {$page}/{$totalPages} — ".count($orders).' orders',
                             "{$batchMs}ms"
                         );
                         $bar->display();
@@ -121,10 +127,10 @@ class FetchBillbeeOrders extends Command implements Isolatable
 
                     unset($response);
 
-                } catch (QuotaExceededException $e) {
-                    $bar->setMessage('quota exceeded — pausing 2s');
+                } catch (RateLimitException $e) {
+                    $bar->setMessage('rate limit exceeded — pausing');
                     $bar->display();
-                    sleep(2);
+                    sleep($e->retryAfter ?? 2);
 
                     continue;
                 } catch (Throwable $e) {
@@ -235,8 +241,7 @@ class FetchBillbeeOrders extends Command implements Isolatable
             $bar->display();
 
             try {
-                $response = Billbee::products()->getProduct($variant->sku, ProductLookupBy::SKU);
-                $product = $response->data ?? null;
+                $product = Billbee::products()->findOrNull($variant->sku, ProductLookupBy::SKU);
                 if ($product) {
                     $variant->update([
                         'billbee_id' => $product->id,
@@ -244,10 +249,10 @@ class FetchBillbeeOrders extends Command implements Isolatable
                         'stock' => $product->stockCurrent ?? 0,
                     ]);
                 }
-            } catch (QuotaExceededException $e) {
-                $bar->setMessage('quota exceeded — pausing 2s');
+            } catch (RateLimitException $e) {
+                $bar->setMessage('rate limit exceeded — pausing');
                 $bar->display();
-                sleep(2);
+                sleep($e->retryAfter ?? 2);
             } catch (Throwable $e) {
                 $stockFailures++;
                 Log::warning("Failed to refresh stock for variant {$variant->id} (sku {$variant->sku}): ".$e->getMessage());
@@ -283,7 +288,7 @@ class FetchBillbeeOrders extends Command implements Isolatable
 
     private function syncOrder(BillbeeOrder $order): void
     {
-        $paymentMethod = $order->paymentMethod;
+        $paymentMethod = $order->paymentMethod?->value;
 
         if (! empty($order->payments)) {
             $payment = $order->payments[0];
@@ -299,7 +304,7 @@ class FetchBillbeeOrders extends Command implements Isolatable
         $orderModel = Order::updateOrCreate(
             ['billbee_id' => $order->id],
             [
-                'status' => $order->state,
+                'status' => $order->state->value,
                 'order_number' => $order->orderNumber,
                 'date' => $order->createdAt,
                 'shipped_at' => $order->shippedAt,

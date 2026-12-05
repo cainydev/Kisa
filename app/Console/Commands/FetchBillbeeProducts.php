@@ -4,8 +4,9 @@ namespace App\Console\Commands;
 
 use App\Facades\Billbee;
 use App\Models\Variant;
-use BillbeeDe\BillbeeAPI\Exception\QuotaExceededException;
+use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Product;
+use BillbeeDe\BillbeeAPI\Query\ProductQuery;
 use Exception;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Console\Isolatable;
@@ -35,10 +36,11 @@ class FetchBillbeeProducts extends Command implements Isolatable
         $this->info('Fetching products from Billbee...');
 
         $page = 1;
-        $pageSize = (int)$this->option('perpage');
+        $pageSize = (int) $this->option('perpage');
+        $baseQuery = (new ProductQuery)->pageSize($pageSize);
 
         try {
-            $firstResponse = Billbee::products()->getProducts($page, $pageSize);
+            $firstResponse = Billbee::products()->where($baseQuery->page($page))->page();
             $totalRows = $firstResponse->paging->totalRows ?? 0;
 
             $bar = $this->output->createProgressBar($totalRows);
@@ -48,9 +50,9 @@ class FetchBillbeeProducts extends Command implements Isolatable
                 try {
                     $response = ($page === 1 && isset($firstResponse))
                         ? $firstResponse
-                        : Billbee::products()->getProducts($page, $pageSize);
+                        : Billbee::products()->where($baseQuery->page($page))->page();
 
-                    foreach ($response->data as $billbeeProduct) {
+                    foreach ($response->all() as $billbeeProduct) {
                         $this->syncProduct($billbeeProduct);
                         $bar->advance();
                     }
@@ -60,13 +62,15 @@ class FetchBillbeeProducts extends Command implements Isolatable
 
                     unset($response);
 
-                } catch (QuotaExceededException $e) {
-                    $this->warn("\nAPI quota exceeded. Pausing...");
-                    sleep(2);
+                } catch (RateLimitException $e) {
+                    $this->warn("\nAPI rate limit exceeded. Pausing...");
+                    sleep($e->retryAfter ?? 2);
+
                     continue;
                 } catch (Exception $e) {
-                    $this->error("\nError on page $page: " . $e->getMessage());
+                    $this->error("\nError on page {$page}: ".$e->getMessage());
                     Log::error($e);
+
                     return self::FAILURE;
                 }
 
@@ -79,7 +83,8 @@ class FetchBillbeeProducts extends Command implements Isolatable
             return self::SUCCESS;
 
         } catch (Exception $e) {
-            $this->error("Critical error: " . $e->getMessage());
+            $this->error('Critical error: '.$e->getMessage());
+
             return self::FAILURE;
         }
     }
