@@ -15,6 +15,7 @@ enum StockMovementReason: string
     case Expired = 'expired';
     case Discard = 'discard';
     case InventoryCount = 'inventory_count';
+    case Stocktake = 'stocktake';
     case DiscardRounding = 'discard_rounding';
     case DerivedAmountDrift = 'derived_amount_drift';
     case UnattributedDraw = 'unattributed_draw';
@@ -30,13 +31,24 @@ enum StockMovementReason: string
             self::Sample => 'Probe / Muster',
             self::Expired => 'MHD abgelaufen',
             self::Discard => 'Entsorgt',
-            self::InventoryCount => 'Inventur',
+            self::InventoryCount => 'Zählabweichung',
+            self::Stocktake => 'Inventur',
             self::DiscardRounding => 'Rundung beim Entsorgen',
             self::DerivedAmountDrift => 'Abweichung der Entnahmemenge',
             self::UnattributedDraw => 'Nicht zugeordnete Entnahme',
             self::UnrecordedDiscard => 'Nicht erfasste Entsorgung',
             self::Reversal => 'Storno',
         };
+    }
+
+    /**
+     * Every reason as value => label, for filters.
+     *
+     * @return array<string, string>
+     */
+    public static function allOptions(): array
+    {
+        return self::options(self::cases());
     }
 
     /**

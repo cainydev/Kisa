@@ -12,6 +12,7 @@ use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Enums\LocationType;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Enums\StockMovementReason;
+use App\Domain\Stock\Events\StockDocumentPosted;
 use App\Domain\Stock\Exceptions\InsufficientStockException;
 use App\Domain\Stock\Models\Lot;
 use App\Domain\Stock\Models\StockBalance;
@@ -42,7 +43,7 @@ class InventoryLedger
      */
     public function post(StockDocumentDraft $draft): StockDocument
     {
-        return DB::transaction(function () use ($draft): StockDocument {
+        $document = DB::transaction(function () use ($draft): StockDocument {
             $lines = $this->validatedLines($draft);
             $deltas = $this->balanceDeltas($lines);
             $balances = $this->lockBalances($deltas);
@@ -90,6 +91,10 @@ class InventoryLedger
 
             return $document->load('entries');
         });
+
+        StockDocumentPosted::dispatch($document);
+
+        return $document;
     }
 
     /**

@@ -10,9 +10,9 @@ use App\Domain\Stock\Actions\ReleaseLot;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Enums\StockMovementReason;
-use App\Domain\Stock\Support\Thousandths;
 use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Services\StockQuery;
+use App\Domain\Stock\Support\Thousandths;
 use App\Filament\Resources\Containers\ContainerResource;
 use App\Models\User;
 use App\Traits\HasBackUrl;
@@ -38,6 +38,7 @@ class EditContainer extends EditRecord
 
     private const ADJUSTMENT_REASONS = [
         StockMovementReason::InventoryCount,
+        StockMovementReason::Stocktake,
         StockMovementReason::FillVariance,
         StockMovementReason::Moisture,
         StockMovementReason::Spillage,

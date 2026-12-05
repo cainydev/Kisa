@@ -18,8 +18,9 @@ use Illuminate\Support\Collection;
 
 /**
  * The catalog master of anything KISA stocks, consumes or sells: a raw
- * material (weighed, stocked in our ledger, tracked per lot and container)
- * or a finished good (counted, its stock owned by the sales system and
+ * material (weighed, stocked in our ledger, tracked per lot and container),
+ * packaging (counted, stocked in our ledger as one pooled balance) or a
+ * finished good (counted, its stock owned by the sales system and
  * represented by a variant).
  */
 class Item extends Model
@@ -80,11 +81,48 @@ class Item extends Model
     }
 
     /**
+     * Packaging or another consumable: counted in pieces, stocked in our
+     * ledger as one pooled balance without lots or containers.
+     */
+    public static function createPackaging(string $name, ?string $fullName = null, ?int $defaultSupplierId = null): self
+    {
+        return self::create([
+            'name' => $name,
+            'full_name' => $fullName,
+            'default_supplier_id' => $defaultSupplierId,
+            'type' => ItemType::Packaging,
+            'base_unit' => UnitOfMeasure::Piece,
+            'stock_source' => StockSource::Ledger,
+            'is_lot_tracked' => false,
+            'is_container_tracked' => false,
+        ]);
+    }
+
+    /**
      * @param  Builder<self>  $query
      */
     public function scopeRawMaterials(Builder $query): void
     {
         $query->where('type', ItemType::RawMaterial->value);
+    }
+
+    /**
+     * @param  Builder<self>  $query
+     */
+    public function scopePackaging(Builder $query): void
+    {
+        $query->where('type', ItemType::Packaging->value);
+    }
+
+    /**
+     * Everything our own ledger stocks and production consumes: raw
+     * materials and packaging.
+     *
+     * @param  Builder<self>  $query
+     */
+    public function scopeStockable(Builder $query): void
+    {
+        $query->whereIn('type', [ItemType::RawMaterial->value, ItemType::Packaging->value]);
     }
 
     /**
@@ -123,6 +161,28 @@ class Item extends Model
         return $this->type === ItemType::RawMaterial;
     }
 
+    public function isPackaging(): bool
+    {
+        return $this->type === ItemType::Packaging;
+    }
+
+    /**
+     * Stocked in our ledger as one balance per location, without lots or
+     * containers (packaging and other consumables).
+     */
+    public function isPooled(): bool
+    {
+        return $this->stock_source === StockSource::Ledger && ! $this->is_lot_tracked && ! $this->is_container_tracked;
+    }
+
+    /**
+     * A quantity in this item's base unit, e.g. "1.250 g" or "300 Stk.".
+     */
+    public function formatQuantity(int|float $quantity, bool $signed = false): string
+    {
+        return ($this->base_unit ?? UnitOfMeasure::Gram)->format($quantity, $signed);
+    }
+
     public function defaultSupplier(): BelongsTo
     {
         return $this->belongsTo(Supplier::class, 'default_supplier_id');
@@ -134,6 +194,14 @@ class Item extends Model
     public function recipeLines(): HasMany
     {
         return $this->hasMany(RecipeLine::class);
+    }
+
+    /**
+     * Every variant packaging line consuming this packaging item.
+     */
+    public function packagingLines(): HasMany
+    {
+        return $this->hasMany(VariantPackagingLine::class);
     }
 
     /**

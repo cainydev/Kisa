@@ -5,12 +5,14 @@ namespace App\Filament\Resources\Containers;
 use App\Domain\Stock\Actions\CloseEmptyContainer;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Domain\Stock\Enums\ContainerStatus;
+use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Enums\StockMovementReason;
 use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Services\StockQuery;
 use App\Enums\NavigationGroup;
 use App\Filament\Resources\Containers\Pages\EditContainer;
 use App\Filament\Resources\Containers\Pages\ListContainers;
+use App\Filament\Resources\StockDocuments\RelationManagers\LedgerEntriesRelationManager;
 use App\Models\User;
 use Filament\Actions\Action;
 use Filament\Actions\BulkAction;
@@ -55,7 +57,7 @@ class ContainerResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'charge';
 
-    protected static ?int $navigationSort = 20;
+    protected static ?int $navigationSort = 30;
 
     protected static string|UnitEnum|null $navigationGroup = NavigationGroup::Stock;
 
@@ -116,6 +118,14 @@ class ContainerResource extends Resource
                     ->badge()
                     ->formatStateUsing(fn (ContainerStatus $state): string => $state->label())
                     ->color(fn (ContainerStatus $state): string => $state->color()),
+                TextColumn::make('lot.status')
+                    ->label('Freigabe')
+                    ->badge()
+                    ->state(fn (StockContainer $record): ?LotStatus => $record->lot?->status === LotStatus::Unrestricted ? null : $record->lot?->status)
+                    ->formatStateUsing(fn (LotStatus $state): string => $state->label())
+                    ->color(fn (LotStatus $state): string => $state->color())
+                    ->icon(fn (LotStatus $state): string => $state === LotStatus::Blocked ? 'heroicon-m-lock-closed' : 'heroicon-m-clock')
+                    ->placeholder('—'),
                 TextColumn::make('delivery.supplier.shortname')
                     ->placeholder('Nicht zugeordnet')
                     ->toggleable(isToggledHiddenByDefault: true)
@@ -135,23 +145,34 @@ class ContainerResource extends Resource
                     ->label('Status')
                     ->options(collect(ContainerStatus::cases())->mapWithKeys(fn (ContainerStatus $status): array => [$status->value => $status->label()]))
                     ->default(ContainerStatus::Open->value),
+                SelectFilter::make('lot_status')
+                    ->label('Freigabe')
+                    ->options(LotStatus::options())
+                    ->query(fn (Builder $query, array $data): Builder => $query->when(
+                        filled($data['value'] ?? null),
+                        fn (Builder $query) => $query->whereHas('lot', fn (Builder $lot) => $lot->where('status', $data['value'])),
+                    )),
                 TernaryFilter::make('bio')
                     ->label('Bio spezifiziert')
                     ->placeholder('Bio/Nicht-Bio')
                     ->trueLabel('Bio')
                     ->falseLabel('Nicht-Bio'),
-                TernaryFilter::make('bestbefore')
+                SelectFilter::make('expiry')
                     ->label('Haltbarkeit')
-                    ->placeholder('Egal')
-                    ->trueLabel('Abgelaufen')
-                    ->falseLabel('Nicht abgelaufen')
-                    ->queries(
-                        true: fn (Builder $query) => $query->whereDate('bestbefore', '<', now()),
-                        false: fn (Builder $query) => $query->whereDate('bestbefore', '>=', now()),
-                    ),
+                    ->options([
+                        'expired' => 'Abgelaufen',
+                        'soon' => 'Läuft in 30 Tagen ab',
+                        'valid' => 'Nicht abgelaufen',
+                    ])
+                    ->query(fn (Builder $query, array $data): Builder => match ($data['value'] ?? null) {
+                        'expired' => $query->whereDate('bestbefore', '<', today()),
+                        'soon' => $query->whereDate('bestbefore', '>=', today())->whereDate('bestbefore', '<=', today()->addDays(30)),
+                        'valid' => $query->whereDate('bestbefore', '>=', today()),
+                        default => $query,
+                    }),
             ], layout: FiltersLayout::AboveContent)
             ->deferFilters(false)
-            ->filtersFormColumns(4)
+            ->filtersFormColumns(5)
             ->recordActions([
                 EditAction::make()
                     ->button()
@@ -242,6 +263,13 @@ class ContainerResource extends Resource
                 DatePicker::make('steamed')
                     ->label('Letzte Dampfbehandlung'),
             ]);
+    }
+
+    public static function getRelations(): array
+    {
+        return [
+            LedgerEntriesRelationManager::class,
+        ];
     }
 
     public static function getPages(): array

@@ -4,6 +4,7 @@ namespace App\Mcp\Concerns;
 
 use App\Domain\Catalog\Models\Item;
 use App\Domain\Stock\Enums\LocationCode;
+use App\Domain\Stock\Models\Lot;
 use App\Domain\Stock\Models\StockBalance;
 use App\Domain\Stock\Models\StockContainer;
 use App\Domain\Stock\Models\StockLocation;
@@ -41,6 +42,76 @@ trait ResolvesEntities
 
         return $items->first(fn (Item $i): bool => in_array($needle, [Str::lower((string) $i->name), Str::lower((string) $i->full_name)], true))
             ?? $items->first(fn (Item $i): bool => str_contains(Str::lower((string) $i->name), $needle) || str_contains(Str::lower((string) $i->full_name), $needle));
+    }
+
+    /**
+     * Resolve a packaging item by numeric id, exact name/full name, or fuzzy contains.
+     */
+    protected function resolvePackaging(int|string $identifier): ?Item
+    {
+        if (is_numeric($identifier)) {
+            return Item::query()->packaging()->find((int) $identifier);
+        }
+
+        $needle = Str::lower(trim((string) $identifier));
+
+        $items = Item::query()->packaging()->get();
+
+        return $items->first(fn (Item $i): bool => in_array($needle, [Str::lower((string) $i->name), Str::lower((string) $i->full_name)], true))
+            ?? $items->first(fn (Item $i): bool => str_contains(Str::lower((string) $i->name), $needle) || str_contains(Str::lower((string) $i->full_name), $needle));
+    }
+
+    /**
+     * Resolve any item our ledger stocks: a raw material first, then packaging.
+     */
+    protected function resolveStockItem(int|string $identifier): ?Item
+    {
+        if (is_numeric($identifier)) {
+            return Item::query()->stockable()->find((int) $identifier);
+        }
+
+        return $this->resolveItem($identifier) ?? $this->resolvePackaging($identifier);
+    }
+
+    /**
+     * Resolve a supplier lot by its id, or by its lot number (optionally of
+     * one material). A number shared by several materials or suppliers is
+     * ambiguous.
+     *
+     * @param  array{lot_id?: int|string|null, charge?: string|null}  $spec
+     *
+     * @throws DomainException when nothing or more than one lot matches
+     */
+    protected function resolveLot(array $spec, ?int $itemId = null): Lot
+    {
+        if (filled($spec['lot_id'] ?? null)) {
+            return Lot::query()->with(['item', 'supplier'])->find((int) $spec['lot_id'])
+                ?? throw new DomainException("Keine Charge mit der ID {$spec['lot_id']}.");
+        }
+
+        if (blank($spec['charge'] ?? null)) {
+            throw new DomainException('Gib eine Charge an: lot_id oder charge.');
+        }
+
+        $charge = trim((string) $spec['charge']);
+
+        $lots = Lot::query()
+            ->with(['item', 'supplier'])
+            ->whereRaw('LOWER(supplier_lot_number) = ?', [mb_strtolower($charge)])
+            ->when($itemId !== null, fn ($query) => $query->where('item_id', $itemId))
+            ->orderBy('id')
+            ->get();
+
+        if ($lots->isEmpty()) {
+            throw new DomainException("Keine Charge „{$charge}“".($itemId !== null ? ' für diesen Rohstoff' : '').'.');
+        }
+
+        if ($lots->count() > 1) {
+            throw new DomainException("Charge „{$charge}“ ist mehrdeutig, wähle per lot_id oder item: "
+                .$lots->map(fn (Lot $lot): string => "#{$lot->id} ({$lot->item?->name}, ".($lot->supplier?->shortname ?? '—').')')->implode(', ').'.');
+        }
+
+        return $lots->first();
     }
 
     /**

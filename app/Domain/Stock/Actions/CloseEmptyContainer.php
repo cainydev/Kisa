@@ -27,6 +27,7 @@ class CloseEmptyContainer
         StockMovementReason::Expired,
         StockMovementReason::Spillage,
         StockMovementReason::Moisture,
+        StockMovementReason::Stocktake,
     ];
 
     public function __construct(private MoveBalances $moveBalances) {}

@@ -6,6 +6,7 @@ use App\Domain\Catalog\DTOs\StockSnapshot;
 use App\Domain\Catalog\Enums\StockSource;
 use App\Domain\Catalog\Enums\UnitOfMeasure;
 use App\Domain\Catalog\Models\Item;
+use App\Domain\Catalog\Models\VariantPackagingLine;
 use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Reporting\Models\ItemForecast;
 use App\Jobs\SyncVariantFromBillbee;
@@ -100,6 +101,14 @@ class Variant extends Model
     public function batchOutputs(): HasMany
     {
         return $this->hasMany(BatchOutput::class);
+    }
+
+    /**
+     * The packaging one produced unit consumes (pouch, label, ...).
+     */
+    public function packagingLines(): HasMany
+    {
+        return $this->hasMany(VariantPackagingLine::class);
     }
 
     public function orderPositions(): HasMany

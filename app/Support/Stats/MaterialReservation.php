@@ -3,9 +3,10 @@
 namespace App\Support\Stats;
 
 /**
- * Grams of one raw material already promised to customers: sold products that still
- * have to be produced. Broken down per product so the table can explain where
- * the number comes from.
+ * How much of one raw material (grams) or packaging item (pieces) is already
+ * promised to customers: sold products that still have to be produced. The
+ * quantity is in the item's base unit despite the historic name. Broken down
+ * per product so the table can explain where the number comes from.
  */
 final readonly class MaterialReservation
 {

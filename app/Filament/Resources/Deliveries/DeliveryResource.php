@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\Deliveries;
 
+use App\Domain\Stock\Enums\LotStatus;
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\Deliveries\Pages\CreateDelivery;
 use App\Filament\Resources\Deliveries\Pages\EditDelivery;
 use App\Filament\Resources\Deliveries\Pages\ListDeliveries;
@@ -43,9 +45,9 @@ class DeliveryResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'title';
 
-    protected static ?int $navigationSort = 30;
+    protected static ?int $navigationSort = 40;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Bestand';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Stock;
 
     protected static string|\BackedEnum|null $navigationIcon = 'carbon-delivery';
 
@@ -291,6 +293,15 @@ class DeliveryResource extends Resource
                         true: fn ($query) => $query->whereHas('media'),
                         false: fn ($query) => $query->whereDoesntHave('media'),
                     ),
+                TernaryFilter::make('awaiting_inspection')
+                    ->label('Eingangsprüfung')
+                    ->placeholder('Alle')
+                    ->trueLabel('Offen')
+                    ->falseLabel('Abgeschlossen')
+                    ->queries(
+                        true: fn ($query) => $query->whereHas('containers.lot', fn ($lot) => $lot->where('status', LotStatus::QualityInspection->value)),
+                        false: fn ($query) => $query->whereDoesntHave('containers.lot', fn ($lot) => $lot->where('status', LotStatus::QualityInspection->value)),
+                    ),
                 SelectFilter::make('items')
                     ->label('Enthält Rohstoff')
                     ->multiple()
@@ -302,7 +313,7 @@ class DeliveryResource extends Resource
                     ->searchable()
                     ->relationship('containers', 'charge'),
             ], layout: FiltersLayout::AboveContent)
-            ->filtersFormColumns(4)
+            ->filtersFormColumns(5)
             ->recordActions([
                 EditAction::make(),
             ])

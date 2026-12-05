@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * An item can be deleted only while nothing refers to it: no ledger entry,
- * recipe line, lot, container or variant.
+ * recipe line, packaging line, lot, container or variant.
  */
 class ItemPolicy extends RecordPolicy
 {
@@ -22,6 +22,7 @@ class ItemPolicy extends RecordPolicy
     {
         return ! $record->recipeLines()->exists()
             && ! $record->variant()->exists()
+            && ! $record->packagingLines()->exists()
             && ! Lot::query()->where('item_id', $record->id)->exists()
             && ! StockContainer::query()->where('item_id', $record->id)->exists()
             && ! StockLedgerEntry::query()->where('item_id', $record->id)->exists();

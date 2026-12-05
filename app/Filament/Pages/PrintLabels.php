@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages;
 
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\Labels\LabelResource;
 use App\Labels\LabelTemplate;
 use App\Labels\TemplateRegistry;
@@ -35,7 +36,7 @@ class PrintLabels extends Page implements HasActions, HasForms
 
     protected static ?string $navigationLabel = 'Etiketten drucken';
 
-    protected static string|null|UnitEnum $navigationGroup = 'Produkte';
+    protected static string|null|UnitEnum $navigationGroup = NavigationGroup::Products;
 
     protected static ?int $navigationSort = 51;
 

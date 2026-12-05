@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Labels;
 
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\Labels\Pages\CreateLabel;
 use App\Filament\Resources\Labels\Pages\EditLabel;
 use App\Filament\Resources\Labels\Pages\ListLabels;
@@ -50,7 +51,7 @@ class LabelResource extends Resource
 
     protected static ?int $navigationSort = 50;
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Produkte';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Products;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-tag';
 

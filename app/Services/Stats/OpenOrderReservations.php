@@ -10,7 +10,8 @@ use App\Support\Stats\MaterialReservation;
 use Illuminate\Support\Collection;
 
 /**
- * Raw materials already promised to open orders that haven't been produced yet.
+ * Raw materials (grams) and packaging (pieces) already promised to open
+ * orders that haven't been produced yet.
  *
  * Billbee lowers a variant's stock as soon as an order comes in, and the
  * 15-minute order sync copies that stock over, so a negative variant stock is
@@ -29,8 +30,8 @@ use Illuminate\Support\Collection;
 class OpenOrderReservations
 {
     /**
-     * Reservations keyed by raw-material item id. Materials with nothing
-     * reserved are absent.
+     * Reservations keyed by raw-material or packaging item id, in the item's
+     * base unit. Items with nothing reserved are absent.
      *
      * @return Collection<int, MaterialReservation>
      */
@@ -43,7 +44,7 @@ class OpenOrderReservations
 
         $shortVariants = Variant::query()
             ->where('stock', '<', 0)
-            ->with(['product.activeRecipeVersion.lines'])
+            ->with(['product.activeRecipeVersion.lines', 'packagingLines'])
             ->get();
 
         foreach ($shortVariants as $variant) {
@@ -65,6 +66,21 @@ class OpenOrderReservations
                     'variant' => $variant->name,
                     'missing' => $missing,
                     'grams' => round($grams, 1),
+                ];
+            }
+
+            foreach ($variant->packagingLines as $line) {
+                $pieces = (float) $line->quantity_per_unit * $missing;
+
+                if ($pieces <= 0) {
+                    continue;
+                }
+
+                $perItem[$line->item_id]['grams'] = ($perItem[$line->item_id]['grams'] ?? 0) + $pieces;
+                $perItem[$line->item_id]['lines'][] = [
+                    'variant' => $variant->name,
+                    'missing' => $missing,
+                    'grams' => round($pieces, 1),
                 ];
             }
         }

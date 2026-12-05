@@ -26,7 +26,7 @@ class RegenerateItemForecasts implements ShouldBeUnique, ShouldQueue
 
     public function handle(ItemForecastService $forecasts): void
     {
-        ForecastRegeneration::start(Item::query()->rawMaterials()->count());
+        ForecastRegeneration::start(Item::query()->stockable()->count());
 
         try {
             $forecasts->generate(afterEach: fn () => ForecastRegeneration::advance());

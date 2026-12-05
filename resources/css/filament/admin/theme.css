@@ -173,3 +173,9 @@
         transition-delay: 0ms !important;
     }
 }
+
+/* Tab bars (list-page tabs, relation-manager tabs, page tabs) span the full
+   width and stay left-aligned instead of shrinking to a centred pill. */
+.fi-tabs:not(.fi-contained):not(.fi-vertical) {
+    @apply mx-0 w-full;
+}

@@ -7,10 +7,12 @@ use App\Domain\Reporting\Services\VariantForecastService;
 use App\Domain\Stock\Actions\RecordStockLoss;
 use App\Domain\Stock\Enums\StockMovementReason;
 use App\Filament\Widgets\Reorder;
+use App\Jobs\RefreshItemForecasts;
 use App\Models\Order;
 use App\Services\Stats\DepletionForecast;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 
 beforeEach(function () {
@@ -145,5 +147,32 @@ describe('reorder widget', function () {
         Livewire::test(Reorder::class)
             ->assertSee('Material A')
             ->assertSee('3,500.0 g');
+    });
+});
+
+describe('event-driven item forecast refresh', function () {
+    it('queues RefreshItemForecasts when stock documents are posted or reversed', function () {
+        Queue::fake([RefreshItemForecasts::class]);
+
+        $batch = postedBatch('2026-06-25', $this->product, [$this->variant->id => 1], [$this->container->id => 100]);
+
+        Queue::assertPushed(RefreshItemForecasts::class, fn (RefreshItemForecasts $job): bool => $job->itemIds === [$this->material->id]);
+
+        Queue::fake([RefreshItemForecasts::class]);
+
+        app(ReverseProductionBatch::class)->execute($batch, allowSyncedOutputs: true);
+
+        Queue::assertPushed(RefreshItemForecasts::class, fn (RefreshItemForecasts $job): bool => $job->itemIds === [$this->material->id]);
+    });
+
+    it('rebuilds only the targeted items when RefreshItemForecasts runs', function () {
+        $other = materialNamed('Material B');
+        receivedOn('2026-04-01', [[$other, 'B-1', 2000]]);
+
+        (new RefreshItemForecasts([$this->material->id, $this->material->id]))->handle(app(ItemForecastService::class));
+
+        expect(ItemForecast::query()->where('item_id', $this->material->id)->exists())->toBeTrue()
+            ->and(forecastOf($this->material->id)->total_usage)->toBe(1000.0)
+            ->and(ItemForecast::query()->where('item_id', $other->id)->exists())->toBeFalse();
     });
 });

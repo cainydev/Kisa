@@ -2,6 +2,7 @@
 
 namespace App\Domain\Reporting\Services;
 
+use App\Domain\Catalog\Enums\ItemType;
 use App\Domain\Catalog\Models\Item;
 use App\Domain\Reporting\DTOs\MassBalanceRow;
 use App\Domain\Stock\Enums\LocationType;
@@ -14,6 +15,9 @@ use Illuminate\Support\Collection;
 /**
  * Mengenflussrechnung / Warenstrombilanz straight from the ledger, per
  * material over a period [from, to] (whole days, both optional).
+ *
+ * Raw materials only: the organic mass balance is kept in kilograms, so
+ * piece-counted packaging never mixes into its totals.
  *
  * Only entries at internal locations (warehouse, quarantine) count, so moving
  * stock between them nets out. A reversal counts as the type of the document
@@ -113,7 +117,9 @@ class MassBalanceReport
             ->join('stock_documents as documents', 'documents.id', '=', 'stock_ledger_entries.stock_document_id')
             ->leftJoin('stock_documents as reversed', 'reversed.id', '=', 'documents.reverses_document_id')
             ->join('stock_locations', 'stock_locations.id', '=', 'stock_ledger_entries.location_id')
+            ->join('items', 'items.id', '=', 'stock_ledger_entries.item_id')
             ->where('stock_locations.type', LocationType::Internal->value)
+            ->where('items.type', ItemType::RawMaterial->value)
             ->when($this->to !== null, fn ($query) => $query->where('stock_ledger_entries.occurred_at', '<', $this->to->toDateTimeString()))
             ->groupBy('stock_ledger_entries.item_id')
             ->select('stock_ledger_entries.item_id')

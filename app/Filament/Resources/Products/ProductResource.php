@@ -6,6 +6,7 @@ use App\Domain\Catalog\Actions\PublishRecipeVersion;
 use App\Domain\Catalog\DTOs\RecipeLineInput;
 use App\Domain\Catalog\Models\Item;
 use App\Domain\Catalog\Models\RecipeLine;
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\Products\Pages\CreateProduct;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
@@ -17,6 +18,7 @@ use DomainException;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
@@ -47,7 +49,7 @@ class ProductResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'name';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Produkte';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Products;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-cube';
 
@@ -102,6 +104,33 @@ class ProductResource extends Resource
                                         ->suffix('g')
                                         ->required(),
                                 ]),
+                                Repeater::make('packagingLines')
+                                    ->label('Verpackung pro Stück')
+                                    ->helperText('Wird beim Buchen eines Ansatzes automatisch aus dem Lager entnommen.')
+                                    ->relationship()
+                                    ->addActionLabel('Verpackung hinzufügen')
+                                    ->defaultItems(0)
+                                    ->table([
+                                        TableColumn::make('Verpackung'),
+                                        TableColumn::make('Menge pro Stück')->width('10rem'),
+                                    ])
+                                    ->schema([
+                                        Select::make('item_id')
+                                            ->label('Verpackung')
+                                            ->options(fn (): array => Item::query()->packaging()->orderBy('name')->pluck('name', 'id')->all())
+                                            ->searchable()
+                                            ->distinct()
+                                            ->disableOptionsWhenSelectedInSiblingRepeaterItems()
+                                            ->required(),
+                                        TextInput::make('quantity_per_unit')
+                                            ->label('Menge pro Stück')
+                                            ->numeric()
+                                            ->minValue(0.001)
+                                            ->default(1)
+                                            ->suffix('Stk.')
+                                            ->extraInputAttributes(['class' => 'tabular-nums'])
+                                            ->required(),
+                                    ]),
                             ]),
                     ]),
                     Tab::make('Rezept')->schema([

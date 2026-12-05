@@ -4,6 +4,8 @@ namespace App\Providers;
 
 use App\Domain\Integration\BillbeeStockSyncGuard;
 use App\Domain\Production\Contracts\ExternalStockSync;
+use App\Domain\Stock\Events\StockDocumentPosted;
+use App\Jobs\RefreshItemForecasts;
 use App\Labels\Hyphenator;
 use App\Labels\TemplateRegistry;
 use App\Support\Weight;
@@ -12,6 +14,7 @@ use Filament\Support\Assets\Js;
 use Filament\Support\Facades\FilamentAsset;
 use Filament\Support\Facades\FilamentView;
 use Filament\View\PanelsRenderHook;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\Number;
 use Illuminate\Support\ServiceProvider;
@@ -74,6 +77,19 @@ class AppServiceProvider extends ServiceProvider
 
         Number::macro('kilos', fn (int|float $grams, int $precision = 2): string => Weight::kilos($grams, $precision));
         Number::macro('grams', fn (int|float $grams, int $precision = 0): string => Weight::grams($grams, $precision));
+
+        Event::listen(StockDocumentPosted::class, function (StockDocumentPosted $event): void {
+            $itemIds = $event->document->entries
+                ->pluck('item_id')
+                ->unique()
+                ->map(fn ($id): int => (int) $id)
+                ->values()
+                ->all();
+
+            if ($itemIds !== []) {
+                RefreshItemForecasts::dispatch($itemIds)->afterCommit();
+            }
+        });
 
         // The MCP server is protected with OAuth via Passport; this is the
         // consent screen shown to a user when an MCP client (e.g. Claude

@@ -1,7 +1,15 @@
 <?php
 
+use App\Domain\Catalog\Enums\ItemType;
+use App\Domain\Catalog\Enums\UnitOfMeasure;
+use App\Domain\Catalog\Models\Item;
 use App\Domain\Production\Actions\CreateProductionBatch;
 use App\Domain\Production\DTOs\BatchOutputInput;
+use App\Domain\Stock\Models\StockDocument;
+use App\Domain\Stock\Support\PooledStock;
+use App\Domain\Stock\Support\Thousandths;
+use App\Filament\Pages\Dashboard;
+use App\Filament\Pages\Inventur;
 use App\Filament\Pages\Mengenfluss;
 use App\Filament\Pages\PrintLabels;
 use App\Filament\Pages\Status;
@@ -20,12 +28,19 @@ use App\Filament\Resources\Labels\Pages\ListLabels;
 use App\Filament\Resources\Products\Pages\EditProduct;
 use App\Filament\Resources\Products\Pages\ListProducts;
 use App\Filament\Resources\ProductTypes\Pages\ManageProductTypes;
+use App\Filament\Resources\StockDocuments\Pages\ListStockDocuments;
+use App\Filament\Resources\StockDocuments\Pages\ViewStockDocument;
 use App\Filament\Resources\Suppliers\Pages\ListSuppliers;
+use App\Filament\Widgets\CriticalReorderWidget;
+use App\Filament\Widgets\DailyPulseWidget;
 use App\Filament\Widgets\NecessaryBottle;
 use App\Filament\Widgets\NextBottles;
+use App\Filament\Widgets\OpenProductionRunsWidget;
 use App\Filament\Widgets\Reorder;
+use App\Filament\Widgets\StockFlowChart;
 use App\Models\Order;
 use App\Models\Supplier;
+use Filament\Facades\Filament;
 use Livewire\Livewire;
 
 /**
@@ -71,7 +86,71 @@ describe('raw materials', function () {
     it('renders the edit page', function () {
         Livewire::test(EditItem::class, ['record' => $this->material->id])
             ->assertOk()
-            ->assertSchemaStateSet(['name' => 'Material A']);
+            ->assertSchemaStateSet(['name' => 'Material A'])
+            ->assertActionHidden('receivePooled');
+    });
+});
+
+describe('packaging', function () {
+    beforeEach(function () {
+        $this->pouch = Item::createPackaging('Pouch S');
+    });
+
+    it('keeps raw materials as the default tab and lists packaging on its own', function () {
+        Livewire::test(ListItems::class)
+            ->assertCanSeeTableRecords([$this->material])
+            ->assertCanNotSeeTableRecords([$this->pouch])
+            ->set('activeTab', 'packaging')
+            ->assertCanSeeTableRecords([$this->pouch])
+            ->assertCanNotSeeTableRecords([$this->material])
+            ->assertSee('0 Stk.');
+    });
+
+    it('creates a packaging item counted in pieces', function () {
+        Livewire::test(CreateItem::class)
+            ->fillForm(['type' => ItemType::Packaging->value, 'name' => 'Label S'])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $label = Item::query()->where('name', 'Label S')->sole();
+
+        expect($label->type)->toBe(ItemType::Packaging)
+            ->and($label->base_unit)->toBe(UnitOfMeasure::Piece)
+            ->and($label->isPooled())->toBeTrue();
+    });
+
+    it('books receipts, losses and corrections from the edit page', function () {
+        Livewire::test(EditItem::class, ['record' => $this->pouch->id])
+            ->assertOk()
+            ->callAction('receivePooled', ['quantity' => 200, 'occurred_at' => now()])
+            ->assertNotified('Zugang gebucht')
+            ->callAction('recordPooledLoss', ['quantity' => 5, 'reason' => 'discard'])
+            ->assertNotified('Verlust gebucht')
+            ->callAction('adjustPooled', ['counted' => 190])
+            ->assertNotified('Bestand korrigiert');
+
+        expect(PooledStock::onHand($this->pouch) / Thousandths::SCALE)->toEqual(190);
+        expectLedgerReconciles();
+    });
+
+    it('saves the packaging a variant uses per unit', function () {
+        Livewire::test(EditProduct::class, ['record' => $this->product->id])
+            ->assertOk()
+            ->set('data.variants', [
+                "record-{$this->variant->id}" => [
+                    'sku' => $this->variant->sku,
+                    'size' => $this->variant->size,
+                    'packagingLines' => [
+                        'new' => ['item_id' => $this->pouch->id, 'quantity_per_unit' => 2],
+                    ],
+                ],
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        expect($this->variant->packagingLines()->sole())
+            ->item_id->toBe($this->pouch->id)
+            ->quantity_per_unit->toBe('2.000');
     });
 });
 
@@ -84,6 +163,15 @@ describe('resource pages', function () {
     it('renders the delivery pages', function () {
         Livewire::test(ListDeliveries::class)->assertOk()->assertCanSeeTableRecords([$this->container->delivery]);
         Livewire::test(EditDelivery::class, ['record' => $this->container->delivery_id])->assertOk();
+    });
+
+    it('falls back to the product names when a run stored no description', function () {
+        $this->batch->bottle->forceFill(['description' => null])->saveQuietly();
+
+        Livewire::test(ListBottles::class)
+            ->assertTableColumnStateSet('description', 'Blend A', $this->batch->bottle)
+            ->searchTable('Blend')
+            ->assertCanSeeTableRecords([$this->batch->bottle]);
     });
 
     it('renders the production run pages', function () {
@@ -101,6 +189,20 @@ describe('resource pages', function () {
         Livewire::test(ManageBioInspectors::class)->assertOk();
         Livewire::test(ManageProductTypes::class)->assertOk();
         Livewire::test(ListLabels::class)->assertOk();
+    });
+});
+
+describe('navigation', function () {
+    it('groups every item under one enum-backed group per section', function () {
+        $groups = collect(Filament::getNavigation())->map(fn ($group): ?string => $group->getLabel());
+
+        expect($groups->filter()->duplicates()->all())->toBe([])
+            ->and($groups->all())->toContain('Bestand', 'Produkte', 'Metadaten');
+
+        $stock = collect(Filament::getNavigation())->first(fn ($group): bool => $group->getLabel() === 'Bestand');
+
+        expect(collect($stock->getItems())->map(fn ($item): string => $item->getLabel())->values()->all())
+            ->toBe(['Abfüllungen', 'Rohstoffe', 'Gebinde', 'Lieferungen', 'Inventur']);
     });
 });
 
@@ -124,6 +226,28 @@ describe('custom pages', function () {
             ->test(Warenweg::class)
             ->assertOk()
             ->assertSee('Übersicht der angezeigten Daten');
+    });
+
+    it('renders the stocktake page', function () {
+        Livewire::test(Inventur::class)
+            ->assertOk()
+            ->assertSee('Material A')
+            ->assertSee('A-1');
+    });
+
+    it('renders the ledger journal and a document', function () {
+        $document = StockDocument::query()->latest('id')->firstOrFail();
+
+        Livewire::test(ListStockDocuments::class)->assertOk()->assertCanSeeTableRecords([$document]);
+        Livewire::test(ViewStockDocument::class, ['record' => $document->id])->assertOk()->assertSee($document->document_number);
+    });
+
+    it('renders the rebuilt dashboard', function () {
+        Livewire::test(Dashboard::class)->assertOk()->assertSee('Guddn');
+        Livewire::test(DailyPulseWidget::class)->assertOk();
+        Livewire::test(StockFlowChart::class)->assertOk();
+        Livewire::test(OpenProductionRunsWidget::class)->assertOk();
+        Livewire::test(CriticalReorderWidget::class)->assertOk();
     });
 
     it('renders label printing and the status page', function () {

@@ -12,4 +12,14 @@ enum ItemType: string
     case FinishedGood = 'finished_good';
     case Packaging = 'packaging';
     case Intermediate = 'intermediate';
+
+    public function label(): string
+    {
+        return match ($this) {
+            self::RawMaterial => 'Rohstoff',
+            self::FinishedGood => 'Endprodukt',
+            self::Packaging => 'Verpackung',
+            self::Intermediate => 'Zwischenprodukt',
+        };
+    }
 }

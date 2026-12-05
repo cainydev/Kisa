@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\BioInspectors;
 
 use App\Enums\Country;
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\BioInspectors\Pages\ManageBioInspectors;
 use App\Models\BioInspector;
 use Filament\Actions\BulkActionGroup;
@@ -28,7 +29,7 @@ class BioInspectorResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'company';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Metadaten';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Metadata;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-check-badge';
 

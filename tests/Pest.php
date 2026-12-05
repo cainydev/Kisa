@@ -22,6 +22,7 @@ use App\Domain\Stock\Services\InventoryLedger;
 use App\Domain\Stock\Support\Thousandths;
 use App\Facades\Billbee;
 use App\Jobs\ProcessBillbeeOutboxEntry;
+use App\Jobs\RefreshItemForecasts;
 use App\Jobs\SyncVariantFromBillbee;
 use App\Models\Bottle;
 use App\Models\Certificate;
@@ -61,9 +62,9 @@ use Tests\TestCase;
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
     ->beforeEach(function () {
-        // Never let a test reach the real Billbee: jobs that talk to it are
-        // faked, and tests that need one run it against a fake client.
-        Queue::fake([SyncVariantFromBillbee::class, ProcessBillbeeOutboxEntry::class]);
+        // Never let a test reach the real Billbee, and keep stock postings fast
+        // by faking targeted forecast refreshes unless a test runs the job itself.
+        Queue::fake([SyncVariantFromBillbee::class, ProcessBillbeeOutboxEntry::class, RefreshItemForecasts::class]);
     })
     ->in('Feature');
 

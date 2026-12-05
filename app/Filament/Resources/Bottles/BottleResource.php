@@ -3,8 +3,13 @@
 namespace App\Filament\Resources\Bottles;
 
 use App\Domain\Catalog\Models\Item;
+use App\Domain\Production\Actions\SyncDraftBatches;
+use App\Domain\Production\DTOs\BatchOutputInput;
+use App\Domain\Production\Enums\BatchStatus;
+use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Stock\Models\StockContainer;
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\Bottles\Pages\CreateBottle;
 use App\Filament\Resources\Bottles\Pages\EditBottle;
 use App\Filament\Resources\Bottles\Pages\ListBottles;
@@ -13,13 +18,19 @@ use App\Filament\Resources\Bottles\RelationManagers\BatchesRelationManager;
 use App\Models\Bottle;
 use App\Models\Product;
 use App\Models\Variant;
+use DomainException;
 use Exception;
 use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\DatePicker;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Repeater\TableColumn;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
+use Filament\Support\Exceptions\Halt;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Enums\FiltersLayout;
@@ -43,7 +54,7 @@ class BottleResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'date';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Bestand';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Stock;
 
     protected static ?int $navigationSort = 10;
 
@@ -58,7 +69,7 @@ class BottleResource extends Resource
     {
         return [
             'Anzahl' => $record->batches()->count(),
-            'Positionen' => $record->description,
+            'Positionen' => $record->displayDescription(),
         ];
     }
 
@@ -80,7 +91,91 @@ class BottleResource extends Resource
                     ->label('Abfülldatum')
                     ->required()
                     ->default(now()->format('Y-m-d')),
+                Repeater::make('positions')
+                    ->label(fn (string $operation): string => $operation === 'edit' ? 'Offene Positionen (Entwurf)' : 'Positionen')
+                    ->helperText('Varianten desselben Produkts werden automatisch gemeinsam gemischt.')
+                    ->table([
+                        TableColumn::make('Variante'),
+                        TableColumn::make('Anzahl')->width('9rem'),
+                    ])
+                    ->schema([
+                        Select::make('variant_id')
+                            ->label('Variante')
+                            ->options(fn (): array => static::variantOptions())
+                            ->searchable()
+                            ->required()
+                            ->distinct()
+                            ->disableOptionsWhenSelectedInSiblingRepeaterItems(),
+                        TextInput::make('quantity')
+                            ->label('Anzahl')
+                            ->integer()
+                            ->minValue(1)
+                            ->default(1)
+                            ->required()
+                            ->extraInputAttributes(['class' => 'tabular-nums']),
+                    ])
+                    ->defaultItems(fn (string $operation): int => $operation === 'create' ? 1 : 0)
+                    ->reorderable(false)
+                    ->addActionLabel('Position hinzufügen')
+                    ->columnSpanFull(),
             ])->columns();
+    }
+
+    /**
+     * Every variant, grouped by product: [product => [variant id => "Product 100 g"]].
+     *
+     * @return array<string, array<int, string>>
+     */
+    public static function variantOptions(): array
+    {
+        return Variant::query()->with('product:id,name')->get()
+            ->sortBy(fn (Variant $variant): string => ($variant->product?->name ?? '').' '.str_pad((string) $variant->size, 6, '0', STR_PAD_LEFT))
+            ->groupBy(fn (Variant $variant): string => $variant->product?->name ?? 'Ohne Produkt')
+            ->map(fn ($variants): array => $variants->mapWithKeys(fn (Variant $variant): array => [$variant->id => "{$variant->product?->name} {$variant->size} g"])->all())
+            ->all();
+    }
+
+    /**
+     * Form state for a run's draft positions, one row per output.
+     *
+     * @return list<array{variant_id: int, quantity: int}>
+     */
+    public static function positionsFormState(Bottle $run): array
+    {
+        return $run->batches()
+            ->where('status', BatchStatus::Draft->value)
+            ->with('outputs')
+            ->orderBy('id')
+            ->get()
+            ->flatMap(fn (ProductionBatch $batch) => $batch->outputs)
+            ->map(fn (BatchOutput $output): array => ['variant_id' => $output->variant_id, 'quantity' => $output->quantity])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Book the form's positions as the run's draft batches. A refusal is
+     * shown as a notification and rolls the whole save back.
+     *
+     * @param  array<array-key, array<string, mixed>>  $rows
+     *
+     * @throws Halt
+     */
+    public static function syncPositions(Bottle $run, array $rows): void
+    {
+        try {
+            app(SyncDraftBatches::class)->execute($run, collect($rows)
+                ->filter(fn (array $row): bool => filled($row['variant_id'] ?? null))
+                ->map(fn (array $row): BatchOutputInput => new BatchOutputInput((int) $row['variant_id'], (int) ($row['quantity'] ?? 0)))
+                ->values()
+                ->all());
+        } catch (DomainException $e) {
+            Notification::make()->danger()->title('Positionen nicht gespeichert')->body($e->getMessage())->send();
+
+            throw (new Halt)->rollBackDatabaseTransaction();
+        }
+
+        $run->refreshDescription();
     }
 
     /**
@@ -89,13 +184,17 @@ class BottleResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query) => $query->with('batches.outputs'))
+            ->modifyQueryUsing(fn (Builder $query) => $query->with(['batches.outputs', 'batches.product']))
             ->defaultSort('date', 'desc')
             ->columns([
                 TextColumn::make('description')
                     ->label('Positionen')
+                    ->state(fn (Bottle $record): ?string => $record->displayDescription())
+                    ->placeholder('—')
                     ->wrap()
-                    ->searchable(),
+                    ->searchable(query: fn (Builder $query, string $search): Builder => $query->where(fn (Builder $query) => $query
+                        ->where('description', 'like', "%{$search}%")
+                        ->orWhereHas('batches.product', fn (Builder $product) => $product->where('name', 'like', "%{$search}%")))),
                 IconColumn::make('posted')
                     ->label('Alle gebucht')
                     ->boolean()

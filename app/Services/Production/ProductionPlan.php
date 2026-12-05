@@ -18,6 +18,19 @@ readonly class ProductionPlan
     ) {}
 
     /**
+     * The plan the "Nächste Abfüllungen" page opens with: orders of the last
+     * week, three months of projected demand for units up to 200 g.
+     */
+    public static function default(): self
+    {
+        return new self(
+            since: Carbon::now()->subDays(7)->startOfDay(),
+            extrapolateMonths: 3,
+            extrapolateMaxSize: 200,
+        );
+    }
+
+    /**
      * Round a quantity up to the configured batch multiple (no-op when 0).
      */
     public function round(int $quantity): int

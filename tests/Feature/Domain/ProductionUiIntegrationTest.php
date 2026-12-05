@@ -12,6 +12,8 @@ use App\Domain\Stock\Actions\BlockLot;
 use App\Domain\Stock\Enums\LotStatus;
 use App\Domain\Stock\Enums\StockDocumentType;
 use App\Domain\Stock\Models\StockDocument;
+use App\Filament\Resources\Bottles\BottleResource;
+use App\Filament\Resources\Bottles\Pages\CreateBottle;
 use App\Filament\Resources\Bottles\Pages\EditBottle;
 use App\Filament\Resources\Bottles\Pages\Recipes;
 use App\Filament\Resources\Bottles\RelationManagers\BatchesRelationManager;
@@ -406,35 +408,112 @@ describe('run page', function () {
             ->and(ProductionBatch::count())->toBe(0);
     });
 
-    it('opens a draft batch for a new line and locks posted ones', function () {
-        $batches = fn (): Testable => Livewire::test(BatchesRelationManager::class, ['ownerRecord' => $this->run, 'pageClass' => EditBottle::class]);
-        $variant = $this->single->variants->first();
+    it('edits draft positions inline without duplicating them in the non-draft table', function () {
+        [$small, $large] = $this->blend->variants->sortBy('size')->values()->all();
+        $singleVariant = $this->single->variants->first();
 
-        $batches()->callAction(TestAction::make('create')->table(), ['variant_id' => $variant->id, 'count' => 4]);
+        // While the run has only drafts (or none), the non-draft table stays hidden.
+        expect(BatchesRelationManager::canViewForRecord($this->run, EditBottle::class))->toBeFalse();
 
-        $batch = ProductionBatch::sole();
-        expect($batch->status)->toBe(BatchStatus::Draft)
-            ->and($batch->outputs->sole()->quantity)->toBe(4);
+        // Add two variants of the same product inline in one save -> merged into one draft batch.
+        Livewire::test(EditBottle::class, ['record' => $this->run->id])
+            ->fillForm([
+                'positions' => [
+                    ['variant_id' => $small->id, 'quantity' => 2],
+                    ['variant_id' => $large->id, 'quantity' => 1],
+                ],
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
 
-        $batches()->callAction(TestAction::make('editOutputs')->table($batch), ['outputs' => [['variant_id' => $variant->id, 'quantity' => 5]]]);
-        expect($batch->outputs()->sole()->quantity)->toBe(5);
+        $blendBatch = ProductionBatch::sole();
+        expect($blendBatch->status)->toBe(BatchStatus::Draft)
+            ->and($blendBatch->outputs()->pluck('quantity', 'variant_id')->all())->toBe([$small->id => 2, $large->id => 1])
+            ->and($this->run->fresh()->description)->toBe('Blend A')
+            ->and(BatchesRelationManager::canViewForRecord($this->run->fresh(), EditBottle::class))->toBeFalse();
 
-        app(ConfirmBatch::class)->execute($batch);
-        app(AllocateContainersToBatch::class)->execute($batch, $this->materialA->id, [new AllocationInput($this->containerA1->id, 500)]);
-        app(PostProductionBatch::class)->execute($batch);
+        // Adjust quantities inline and add a second product; still zero duplication below.
+        Livewire::test(EditBottle::class, ['record' => $this->run->id])
+            ->fillForm([
+                'positions' => [
+                    ['variant_id' => $small->id, 'quantity' => 4],
+                    ['variant_id' => $large->id, 'quantity' => 2],
+                    ['variant_id' => $singleVariant->id, 'quantity' => 3],
+                ],
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
 
-        $batches()
-            ->assertActionHidden(TestAction::make('editOutputs')->table($batch))
-            ->assertActionHidden(TestAction::make('cancel')->table($batch))
-            ->assertActionHidden(TestAction::make('delete')->table($batch));
+        expect($blendBatch->outputs()->pluck('quantity', 'variant_id')->all())->toBe([$small->id => 4, $large->id => 2])
+            ->and(ProductionBatch::where('product_id', $this->single->id)->sole()->status)->toBe(BatchStatus::Draft);
+
+        // Once the blend batch is posted, it moves out of the draft repeater into the table below.
+        app(ConfirmBatch::class)->execute($blendBatch);
+        app(AllocateContainersToBatch::class)->execute($blendBatch, $this->materialA->id, [new AllocationInput($this->containerA1->id, 540)]);
+        app(AllocateContainersToBatch::class)->execute($blendBatch, $this->materialB->id, [new AllocationInput($this->containerB1->id, 360)]);
+        app(PostProductionBatch::class)->execute($blendBatch);
+
+        $singleBatch = ProductionBatch::where('product_id', $this->single->id)->sole();
+
+        expect(BottleResource::positionsFormState($this->run->fresh()))
+            ->toBe([['variant_id' => $singleVariant->id, 'quantity' => 3]])
+            ->and(BatchesRelationManager::canViewForRecord($this->run->fresh(), EditBottle::class))->toBeTrue();
+
+        Livewire::test(BatchesRelationManager::class, [
+            'ownerRecord' => $this->run->fresh(),
+            'pageClass' => EditBottle::class,
+        ])
+            ->assertCanSeeTableRecords([$blendBatch])
+            ->assertCanNotSeeTableRecords([$singleBatch])
+            ->assertActionHidden(TestAction::make('cancel')->table($blendBatch))
+            ->assertActionVisible(TestAction::make('recipes')->table($blendBatch));
     });
 
-    it('deletes a draft batch from the run', function () {
-        $draft = draftBlendBatch();
+    it('clears a draft position when removed from the inline repeater', function () {
+        draftBlendBatch();
 
-        Livewire::test(BatchesRelationManager::class, ['ownerRecord' => $this->run, 'pageClass' => EditBottle::class])
-            ->callAction(TestAction::make('delete')->table($draft));
+        Livewire::test(EditBottle::class, ['record' => $this->run->id])
+            ->fillForm(['positions' => []])
+            ->call('save')
+            ->assertHasNoFormErrors();
 
-        expect(ProductionBatch::count())->toBe(0);
+        expect(ProductionBatch::count())->toBe(0)
+            ->and($this->run->fresh()->description)->toBe('');
+    });
+
+    it('creates a run with its positions in one save', function () {
+        [$small, $large] = $this->blend->variants->sortBy('size')->values()->all();
+
+        Livewire::test(CreateBottle::class)
+            ->fillForm([
+                'user_id' => operatorUser()->id,
+                'date' => '2026-12-06',
+                'positions' => [
+                    ['variant_id' => $small->id, 'quantity' => 2],
+                    ['variant_id' => $large->id, 'quantity' => 1],
+                    ['variant_id' => $this->single->variants->first()->id, 'quantity' => 3],
+                ],
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $run = Bottle::query()->whereDate('date', '2026-12-06')->sole();
+
+        expect($run->batches()->count())->toBe(2)
+            ->and($run->batches()->where('product_id', $this->blend->id)->sole()->outputs()->pluck('quantity', 'variant_id')->all())->toBe([$small->id => 2, $large->id => 1])
+            ->and($run->description)->toBe('Blend A, Product A');
+    });
+
+    it('refuses an empty position without creating the run', function () {
+        Livewire::test(CreateBottle::class)
+            ->fillForm([
+                'user_id' => operatorUser()->id,
+                'date' => '2026-12-06',
+                'positions' => [['variant_id' => null, 'quantity' => 1]],
+            ])
+            ->call('create')
+            ->assertHasFormErrors(['positions.0.variant_id' => 'required']);
+
+        expect(Bottle::query()->whereDate('date', '2026-12-06')->exists())->toBeFalse();
     });
 });

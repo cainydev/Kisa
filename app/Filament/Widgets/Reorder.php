@@ -2,6 +2,7 @@
 
 namespace App\Filament\Widgets;
 
+use App\Domain\Catalog\Enums\UnitOfMeasure;
 use App\Domain\Catalog\Models\Item;
 use App\Domain\Reporting\Models\ItemForecast;
 use App\Domain\Stock\DTOs\ItemStock;
@@ -25,8 +26,9 @@ use Illuminate\Support\Collection;
 use Livewire\Attributes\On;
 
 /**
- * Nachbestellung & Lagerprognose: per raw material, the live stock from the
- * ledger against the nightly usage rate and what open orders still need.
+ * Nachbestellung & Lagerprognose: per raw material and packaging item, the
+ * live stock from the ledger against the nightly usage rate and what open
+ * orders still need, in grams or pieces.
  */
 class Reorder extends TableWidget
 {
@@ -38,7 +40,7 @@ class Reorder extends TableWidget
     {
         return $table
             ->heading('Nachbestellung & Lagerprognose')
-            ->description('Welche Rohstoffe bald leer sind, inkl. verkaufter, noch nicht abgefüllter Bestellungen.')
+            ->description('Welche Rohstoffe und Verpackungen bald leer sind, inkl. verkaufter, noch nicht abgefüllter Bestellungen.')
             ->records(fn ($sortColumn, $sortDirection, $search) => $this->records($sortColumn, $sortDirection, $search))
             ->headerActions([
                 $this->regenerateStatsAction(),
@@ -49,8 +51,9 @@ class Reorder extends TableWidget
             ->defaultPaginationPageOption(15)
             ->columns([
                 TextColumn::make('name')
-                    ->label('Rohstoff')
+                    ->label('Artikel')
                     ->state(fn (Item $record): string => $record->displayName())
+                    ->description(fn (Item $record): ?string => $record->isPackaging() ? 'Verpackung' : null)
                     ->searchable()
                     ->weight('bold'),
 
@@ -88,53 +91,53 @@ class Reorder extends TableWidget
                 TextColumn::make('currentStock')
                     ->label('Bestand')
                     ->size(TextSize::Large)
-                    ->numeric(1, '.', ',')
-                    ->suffix(' g')
+                    ->formatStateUsing(fn ($state, Item $record): string => $this->formatQuantity($record, (float) $state))
+                    ->extraAttributes(['class' => 'tabular-nums'])
                     ->state(fn (Item $record) => $this->stockFor($record)->total())
                     ->color(fn (Item $record) => $this->getStockColor($record))
                     ->sortable(),
 
                 TextColumn::make('reserved')
                     ->label('Für Bestellungen')
-                    ->numeric(1, '.', ',')
-                    ->suffix(' g')
+                    ->formatStateUsing(fn ($state, Item $record): string => $this->formatQuantity($record, (float) $state))
+                    ->extraAttributes(['class' => 'tabular-nums'])
                     ->placeholder('—')
                     ->color(fn (Item $record): string => $this->shortfall($record) > 0 ? 'danger' : 'gray')
                     ->state(fn (Item $record): ?float => $this->reservationFor($record)->isEmpty() ? null : $this->reservationFor($record)->grams)
                     ->description(fn (Item $record): ?string => $this->shortfall($record) > 0
-                        ? $this->formatGrams($this->shortfall($record)).' fehlen'
+                        ? $this->formatQuantity($record, $this->shortfall($record)).' fehlen'
                         : null)
-                    ->tooltip(fn (Item $record): ?string => $this->reservationTooltip($this->reservationFor($record)))
+                    ->tooltip(fn (Item $record): ?string => $this->reservationTooltip($record, $this->reservationFor($record)))
                     ->sortable(),
 
                 TextColumn::make('averageDailyUsage')
                     ->label('Ø Tag')
-                    ->numeric(1, '.', ',')
-                    ->suffix(' g')
+                    ->formatStateUsing(fn ($state, Item $record): string => $this->formatQuantity($record, (float) $state))
+                    ->extraAttributes(['class' => 'tabular-nums'])
                     ->tooltip('Durchschnitt aller verfügbaren Daten')
                     ->state(fn (Item $record) => $this->forecastFor($record)?->avg_daily_usage ?? 0.0)
                     ->sortable(),
 
                 TextColumn::make('averageWeeklyUsage')
                     ->label('Ø Woche')
-                    ->numeric(1, '.', ',')
-                    ->suffix(' g')
+                    ->formatStateUsing(fn ($state, Item $record): string => $this->formatQuantity($record, (float) $state))
+                    ->extraAttributes(['class' => 'tabular-nums'])
                     ->toggleable(true, true)
                     ->state(fn (Item $record) => $this->forecastFor($record)?->avg_weekly_usage ?? 0.0)
                     ->sortable(),
 
                 TextColumn::make('averageMonthlyUsage')
                     ->label('Ø Monat')
-                    ->numeric(1, '.', ',')
-                    ->suffix(' g')
+                    ->formatStateUsing(fn ($state, Item $record): string => $this->formatQuantity($record, (float) $state))
+                    ->extraAttributes(['class' => 'tabular-nums'])
                     ->toggleable()
                     ->state(fn (Item $record) => $this->forecastFor($record)?->avg_monthly_usage ?? 0.0)
                     ->sortable(),
 
                 TextColumn::make('totalUsage')
                     ->label('Gesamt')
-                    ->numeric(1, '.', ',')
-                    ->suffix(' g')
+                    ->formatStateUsing(fn ($state, Item $record): string => $this->formatQuantity($record, (float) $state))
+                    ->extraAttributes(['class' => 'tabular-nums'])
                     ->toggleable()
                     ->state(fn (Item $record) => $this->forecastFor($record)?->total_usage ?? 0.0)
                     ->sortable(),
@@ -177,7 +180,7 @@ class Reorder extends TableWidget
 
     public function records(?string $sortColumn, ?string $sortDirection, ?string $search): LengthAwarePaginator
     {
-        $allRecords = Item::query()->rawMaterials()->get()
+        $allRecords = Item::query()->stockable()->get()
             ->when(filled($search), fn (Collection $items) => $items->filter(
                 fn (Item $item): bool => str_contains(mb_strtolower($item->displayName()), mb_strtolower((string) $search))
             ));
@@ -275,21 +278,23 @@ class Reorder extends TableWidget
     }
 
     /**
-     * Same format as the table's numeric gram columns.
+     * The item's quantity in its base unit: grams with one decimal, pieces whole.
      */
-    protected function formatGrams(float $grams): string
+    protected function formatQuantity(Item $item, float $quantity): string
     {
-        return number_format($grams, 1, '.', ',').' g';
+        return $item->base_unit === UnitOfMeasure::Piece
+            ? number_format($quantity, 0, '.', ',').' Stk.'
+            : number_format($quantity, 1, '.', ',').' g';
     }
 
-    protected function reservationTooltip(MaterialReservation $reservation): ?string
+    protected function reservationTooltip(Item $item, MaterialReservation $reservation): ?string
     {
         if ($reservation->isEmpty()) {
             return null;
         }
 
         return collect($reservation->lines)
-            ->map(fn (array $line): string => "{$line['variant']}: {$line['missing']} Stk. → ".$this->formatGrams($line['grams']))
+            ->map(fn (array $line): string => "{$line['variant']}: {$line['missing']} Stk. → ".$this->formatQuantity($item, $line['grams']))
             ->prepend('Verkauft, aber noch nicht abgefüllt:')
             ->implode("\n");
     }

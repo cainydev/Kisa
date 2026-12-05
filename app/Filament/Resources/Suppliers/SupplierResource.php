@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\Suppliers;
 
+use App\Enums\NavigationGroup;
 use App\Filament\Resources\Suppliers\Pages\CreateSupplier;
 use App\Filament\Resources\Suppliers\Pages\EditSupplier;
 use App\Filament\Resources\Suppliers\Pages\ListSuppliers;
@@ -27,7 +28,7 @@ class SupplierResource extends Resource
 
     protected static ?string $recordTitleAttribute = 'company';
 
-    protected static string|\UnitEnum|null $navigationGroup = 'Metadaten';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Metadata;
 
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-user-group';
 

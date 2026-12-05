@@ -3,54 +3,61 @@
 namespace App\Filament\Widgets;
 
 use App\Models\Order;
+use Carbon\CarbonImmutable;
 use Filament\Widgets\ChartWidget;
-use Illuminate\Support\Carbon;
 
+/**
+ * Bestellungen (14 Tage): orders per day, in the panel's primary color.
+ */
 class OrderChart extends ChartWidget
 {
-    protected ?string $heading = 'Bestellungen pro Tag';
-    protected int|string|array $columnSpan = 'full';
+    public const DAYS = 14;
+
+    protected ?string $heading = 'Bestellungen (14 Tage)';
+
+    protected string $color = 'primary';
+
+    protected ?string $maxHeight = '260px';
+
+    protected ?string $pollingInterval = null;
+
+    protected int|string|array $columnSpan = ['default' => 'full', 'lg' => 1];
+
+    protected static ?int $sort = 4;
 
     protected function getData(): array
     {
-        $days = 14;
-        $orders = Order::query()
-            ->where('date', '>=', now()->subDays($days))
-            ->get()
-            ->groupBy(fn($order) => Carbon::parse($order->date)->format('d.m.Y'));
+        $today = CarbonImmutable::today();
+        $days = collect(range(self::DAYS - 1, 0))->map(fn (int $ago): CarbonImmutable => $today->subDays($ago));
 
-        $labels = collect(range(0, $days - 1))
-            ->map(fn($i) => now()->subDays($days - 1 - $i)->format('d.m.Y'));
-
-        $data = $labels->map(fn($date) => $orders->get($date, collect())->count());
+        $perDay = Order::query()
+            ->where('date', '>=', $days->first()->toDateTimeString())
+            ->selectRaw('DATE(date) as day, COUNT(*) as orders')
+            ->groupBy('day')
+            ->toBase()
+            ->pluck('orders', 'day');
 
         return [
             'datasets' => [
                 [
                     'label' => 'Bestellungen',
-                    'data' => $data,
-                    'borderColor' => '#6d8b5c',
-                    'borderWidth' => 4,
-                    'fill' => false,
-                    'tension' => 1,
-                    'cubicInterpolationMode' => 'monotone',
+                    'data' => $days->map(fn (CarbonImmutable $day): int => (int) $perDay->get($day->toDateString(), 0))->all(),
                 ],
             ],
-            'labels' => $labels->toArray(),
-            'options' => [
-                'plugins' => [
-                    'legend' => [
-                        'display' => false,
-                    ],
-                ],
-                'scales' => [
-                    'x' => [
-                        'display' => false,
-                    ],
-                    'y' => [
-                        'display' => false,
-                    ],
-                ],
+            'labels' => $days->map(fn (CarbonImmutable $day): string => $day->format('d.m.'))->all(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function getOptions(): array
+    {
+        return [
+            'plugins' => ['legend' => ['display' => false]],
+            'scales' => [
+                'x' => ['grid' => ['display' => false]],
+                'y' => ['beginAtZero' => true, 'ticks' => ['precision' => 0]],
             ],
         ];
     }

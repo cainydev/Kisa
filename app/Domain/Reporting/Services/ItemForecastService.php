@@ -15,7 +15,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
- * Rebuilds the raw-material forecasts from the stock ledger: daily usage
+ * Rebuilds the forecasts of everything our ledger stocks (raw materials and
+ * packaging) from the stock ledger: daily usage
  * (production issues and losses, net of reversals), the exact stock level per
  * day, and the usage rates the reorder projection runs on.
  */
@@ -27,7 +28,7 @@ class ItemForecastService
     public function __construct(private StockQuery $stock) {}
 
     /**
-     * Regenerate every raw material, or only the given ones.
+     * Regenerate every raw material and packaging item, or only the given ones.
      *
      * @param  iterable<int>|null  $itemIds
      * @param  (Closure(int): void)|null  $afterEach  called with each item id once its forecast is saved
@@ -38,7 +39,7 @@ class ItemForecastService
         $end = CarbonImmutable::today();
 
         $ids = $itemIds === null
-            ? Item::query()->rawMaterials()->orderBy('id')->pluck('id')
+            ? Item::query()->stockable()->orderBy('id')->pluck('id')
             : collect($itemIds)->map(fn ($id): int => (int) $id)->values();
 
         $ids->chunk(100)->each(function (Collection $chunk) use ($start, $end, $afterEach): void {

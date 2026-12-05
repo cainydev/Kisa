@@ -23,9 +23,10 @@ class DepletionForecast
     ) {}
 
     /**
-     * Raw materials projected to run out on or before `$withinDays` from now.
-     * Grams already promised to open, not yet produced orders are taken out of
-     * the stock first (see OpenOrderReservations).
+     * Raw materials and packaging projected to run out on or before
+     * `$withinDays` from now. What open, not yet produced orders still need is
+     * taken out of the stock first (see OpenOrderReservations). Quantities
+     * are in each item's base unit (grams or pieces).
      *
      * @return Collection<int, array{item: Item, stock: float, reserved: float, depletion: CarbonImmutable}>
      */
@@ -33,7 +34,7 @@ class DepletionForecast
     {
         $deadline = CarbonImmutable::now()->addDays($withinDays);
         $reservations = $this->reservations->perItem();
-        $items = Item::query()->rawMaterials()->with('defaultSupplier')->get();
+        $items = Item::query()->stockable()->with('defaultSupplier')->get();
         $stock = $this->stock->onHandByItem($items->modelKeys());
         $forecasts = ItemForecast::forItems($items->modelKeys());
 

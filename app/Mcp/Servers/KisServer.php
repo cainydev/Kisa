@@ -3,6 +3,10 @@
 namespace App\Mcp\Servers;
 
 use App\Mcp\Tools\AddContainersToDeliveryTool;
+use App\Mcp\Tools\AdjustContainerStockTool;
+use App\Mcp\Tools\AdjustPackagingStockTool;
+use App\Mcp\Tools\ApproveDeliveryInspectionTool;
+use App\Mcp\Tools\BlockLotTool;
 use App\Mcp\Tools\CloseContainersTool;
 use App\Mcp\Tools\CompleteProductionBatchTool;
 use App\Mcp\Tools\CreateCertificateTool;
@@ -17,6 +21,8 @@ use App\Mcp\Tools\FindContainerByLotTool;
 use App\Mcp\Tools\FindContainersByItemTool;
 use App\Mcp\Tools\GetDeliveryTool;
 use App\Mcp\Tools\GetItemTool;
+use App\Mcp\Tools\GetMassBalanceTool;
+use App\Mcp\Tools\GetOperationalStatusTool;
 use App\Mcp\Tools\GetProductionRunTool;
 use App\Mcp\Tools\GetProductTool;
 use App\Mcp\Tools\GetSupplierTool;
@@ -27,7 +33,11 @@ use App\Mcp\Tools\ListDeliveriesTool;
 use App\Mcp\Tools\ListItemsTool;
 use App\Mcp\Tools\ListProductionRunsTool;
 use App\Mcp\Tools\ListProductsTool;
+use App\Mcp\Tools\ListStockMovementsTool;
 use App\Mcp\Tools\ListSuppliersTool;
+use App\Mcp\Tools\ReceivePackagingStockTool;
+use App\Mcp\Tools\RecordStockLossTool;
+use App\Mcp\Tools\ReleaseLotTool;
 use App\Mcp\Tools\RequestUploadUrlTool;
 use App\Mcp\Tools\SetProductRecipeTool;
 use App\Mcp\Tools\StockOverviewTool;
@@ -49,11 +59,12 @@ certificates, deliveries of supplier lots in containers, products and their
 recipes, product variants, and to answer stock/traceability questions.
 
 Conventions:
-- Items are raw materials (Rohstoffe); containers (Gebinde) hold one supplier
-  lot (Charge) of a material and are received with a delivery.
+- Items are raw materials (Rohstoffe) or packaging (Verpackung); containers
+  (Gebinde) hold one supplier lot (Charge) of a raw material and are received
+  with a delivery.
 - You may refer to materials, suppliers and products by name/shortname, not just id.
 - Control bodies are identified by their öko-code (e.g. "DE-ÖKO-001").
-- Amounts are in grams unless stated otherwise.
+- Amounts are in grams unless stated otherwise; packaging is in pieces.
 - Organic certificates are frozen onto deliveries as an audit snapshot; creating
   a delivery resolves and attaches the supplier's valid certificate automatically.
 - Production: plan a run with create-production-run (one draft batch per
@@ -61,7 +72,19 @@ Conventions:
   update-production-batch (by container id or lot number; quarantined or
   blocked lots are refused), then complete-production-batch to post it and get
   the printed lot number for the labels. Uploading the units to Billbee is a
-  separate, explicit step: upload-batch-output-stock.
+  separate, explicit step: upload-batch-output-stock. Packaging that a
+  variant uses per unit is drawn automatically when a batch is posted.
+- Daily briefing: get-operational-status lists what needs attention (Billbee
+  push problems, quarantine, expiring containers, urgent reorders, open runs).
+- Quality: approve-delivery-inspection releases a delivery's quarantined
+  containers; block-lot / release-lot lock or unlock a supplier lot.
+- Stocktake: adjust-container-stock books one or many counted containers in
+  one call (counted_grams 0 closes a container); record-stock-loss books a
+  partial loss. Every booking is a ledger document; list-stock-movements and
+  get-mass-balance read the ledger back.
+- Packaging (pouches, labels, ...) is counted in pieces as pooled stock without
+  lots: create it with create-item type packaging, then
+  receive-packaging-stock and adjust-packaging-stock.
 TXT)]
 class KisServer extends Server
 {
@@ -71,6 +94,8 @@ class KisServer extends Server
         GetItemTool::class,
         CreateItemTool::class,
         ItemsToReorderTool::class,
+        ReceivePackagingStockTool::class,
+        AdjustPackagingStockTool::class,
         // Suppliers & certificates
         ListSuppliersTool::class,
         GetSupplierTool::class,
@@ -96,7 +121,13 @@ class KisServer extends Server
         FindContainerByLotTool::class,
         FindContainersByItemTool::class,
         CloseContainersTool::class,
+        AdjustContainerStockTool::class,
+        RecordStockLossTool::class,
         TraceChargeTool::class,
+        // Quality control
+        ApproveDeliveryInspectionTool::class,
+        BlockLotTool::class,
+        ReleaseLotTool::class,
         // Production runs & batches
         ListProductionRunsTool::class,
         GetProductionRunTool::class,
@@ -107,7 +138,10 @@ class KisServer extends Server
         // Documents
         RequestUploadUrlTool::class,
         // Cross-entity analysis
+        GetOperationalStatusTool::class,
         StockOverviewTool::class,
+        ListStockMovementsTool::class,
+        GetMassBalanceTool::class,
     ];
 
     protected array $resources = [

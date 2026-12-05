@@ -2,22 +2,19 @@
 
 namespace App\Filament\Resources\ProductTypes;
 
-use Filament\Schemas\Schema;
+use App\Enums\NavigationGroup;
+use App\Filament\Resources\ProductTypes\Pages\ManageProductTypes;
+use App\Models\ProductType;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\EditAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
-use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Columns\IconColumn;
-use Filament\Actions\EditAction;
-use Filament\Actions\DeleteAction;
-use Filament\Actions\BulkActionGroup;
-use Filament\Actions\DeleteBulkAction;
-use App\Filament\Resources\ProductTypes\Pages\ManageProductTypes;
-use App\Filament\Resources\ProductTypeResource\Pages;
-use App\Filament\Resources\ProductTypeResource\RelationManagers;
-use App\Models\ProductType;
-use Filament\Forms;
 use Filament\Resources\Resource;
-use Filament\Tables;
+use Filament\Schemas\Schema;
+use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 
 class ProductTypeResource extends Resource
@@ -25,12 +22,14 @@ class ProductTypeResource extends Resource
     protected static ?string $model = ProductType::class;
 
     protected static ?string $modelLabel = 'Produktgruppe';
+
     protected static ?string $pluralModelLabel = 'Produktgruppen';
 
     protected static ?string $recordTitleAttribute = 'name';
 
-    protected static string | \UnitEnum | null $navigationGroup = 'Metadaten';
-    protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-tag';
+    protected static string|\UnitEnum|null $navigationGroup = NavigationGroup::Metadata;
+
+    protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-tag';
 
     public static function form(Schema $schema): Schema
     {
@@ -41,10 +40,10 @@ class ProductTypeResource extends Resource
                     ->maxLength(255)
                     ->default('Unbenannter Produkttyp'),
                 Toggle::make('compound')
-                    ->label("Verbundmischung")
+                    ->label('Verbundmischung')
                     ->required(),
                 Toggle::make('exclude_from_statistics')
-                    ->label("Von Statistiken ausschließen")
+                    ->label('Von Statistiken ausschließen')
                     ->required(),
             ]);
     }
@@ -56,10 +55,10 @@ class ProductTypeResource extends Resource
                 TextColumn::make('name')
                     ->searchable(),
                 IconColumn::make('compound')
-                    ->label("Verbundmischung")
+                    ->label('Verbundmischung')
                     ->boolean(),
                 IconColumn::make('exclude_from_statistics')
-                    ->label("Von Statistiken ausschließen")
+                    ->label('Von Statistiken ausschließen')
                     ->boolean(),
                 TextColumn::make('created_at')
                     ->dateTime()

@@ -41,6 +41,23 @@ class Bottle extends Model
     }
 
     /**
+     * The stored description, or, for runs that never stored one, the
+     * distinct product names of its batches. Uses loaded batches when present.
+     */
+    public function displayDescription(): ?string
+    {
+        if (filled($this->description)) {
+            return $this->description;
+        }
+
+        $this->loadMissing('batches.product');
+
+        $names = $this->batches->pluck('product.name')->filter()->unique()->sort()->implode(', ');
+
+        return $names !== '' ? $names : null;
+    }
+
+    /**
      * Refresh the stored description after the run's batches changed.
      */
     public function refreshDescription(): void
