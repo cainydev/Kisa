@@ -2,6 +2,10 @@
 
 namespace App\Filament\Resources\Bottles\Pages;
 
+use App\Domain\Integration\Actions\QueueBillbeeStockPush;
+use App\Domain\Integration\Actions\ResolveBillbeeOutboxEntry;
+use App\Domain\Integration\Enums\OutboxStatus;
+use App\Domain\Integration\Models\IntegrationOutbox;
 use App\Domain\Production\Actions\CancelBatch;
 use App\Domain\Production\Actions\ConfirmBatch;
 use App\Domain\Production\Actions\MergeBatches;
@@ -13,17 +17,15 @@ use App\Domain\Production\Models\BatchOutput;
 use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Stock\Enums\ActorSource;
 use App\Filament\Resources\Bottles\BottleResource;
-use App\Filament\Support\StockUploadNotification;
 use App\Models\Bottle;
 use App\Models\User;
-use App\Services\Billbee\StockUploadStatus;
-use App\Services\Billbee\UploadBottlePositionStock;
 use Closure;
 use DomainException;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
@@ -155,6 +157,7 @@ class Recipes extends Page implements HasActions, HasSchemas, HasTable
                 ->with(['variant.product', 'batch']))
             ->columnManager(false)
             ->paginated(false)
+            ->poll(fn (): ?string => $this->hasActivePush() ? '2s' : null)
             ->columns([
                 TextColumn::make('quantity')
                     ->alignEnd()
@@ -182,15 +185,51 @@ class Recipes extends Page implements HasActions, HasSchemas, HasTable
                     ->grow(),
             ])
             ->recordActions([
+                // One button that reflects where the push to Billbee stands.
                 Action::make('upload')
-                    ->visible(fn (BatchOutput $record): bool => $record->batch->status === BatchStatus::Posted)
-                    ->disabled(fn (BatchOutput $record): bool => $record->uploaded_to_external)
-                    ->label(fn (BatchOutput $record): string => $record->uploaded_to_external ? 'Eingelagert' : 'Einlagern')
+                    ->visible(fn (BatchOutput $record): bool => $record->batch->status === BatchStatus::Posted
+                        && $this->pushStatus($record) !== OutboxStatus::NeedsReview)
+                    ->label(fn (BatchOutput $record): string => match (true) {
+                        $this->isUploaded($record) => 'Eingelagert',
+                        $this->pushStatus($record)?->isActive() === true => 'Wird eingelagert…',
+                        $this->pushStatus($record) === OutboxStatus::Failed => 'Erneut einlagern',
+                        default => 'Einlagern',
+                    })
+                    ->color(fn (BatchOutput $record): string => match (true) {
+                        $this->isUploaded($record) => 'success',
+                        $this->pushStatus($record)?->isActive() === true => 'info',
+                        $this->pushStatus($record) === OutboxStatus::Failed => 'warning',
+                        default => 'gray',
+                    })
+                    ->disabled(fn (BatchOutput $record): bool => $this->isUploaded($record) || $this->pushStatus($record)?->isActive() === true)
+                    ->tooltip(fn (BatchOutput $record): ?string => $this->pushStatus($record) === OutboxStatus::Failed
+                        ? $this->pushEntries->get($record->id)?->last_error
+                        : null)
                     ->action(fn (BatchOutput $record) => $this->upload($record))
                     ->button()
-                    ->color('gray')
                     ->icon('icon-billbee')
                     ->iconSize(IconSize::Large),
+                Action::make('reviewUpload')
+                    ->visible(fn (BatchOutput $record): bool => $this->pushStatus($record) === OutboxStatus::NeedsReview)
+                    ->label('Prüfen')
+                    ->button()
+                    ->color('danger')
+                    ->icon('heroicon-o-exclamation-triangle')
+                    ->modalHeading('Einlagerung prüfen')
+                    ->modalDescription(fn (BatchOutput $record): string => 'Es ist unklar, ob Billbee die Menge übernommen hat. '
+                        .'Bitte den Bestand in Billbee prüfen. '
+                        .($this->pushEntries->get($record->id)?->last_error ?? ''))
+                    ->modalSubmitActionLabel('Übernehmen')
+                    ->schema([
+                        Radio::make('resolution')
+                            ->label('Ist die Menge in Billbee angekommen?')
+                            ->options([
+                                'succeeded' => 'Als eingelagert markieren',
+                                'retry' => 'Erneut senden',
+                            ])
+                            ->required(),
+                    ])
+                    ->action(fn (BatchOutput $record, array $data) => $this->resolveUpload($record, $data['resolution'])),
                 ActionGroup::make([
                     Action::make('mixSeparately')
                         ->label('Einzeln mischen')
@@ -316,27 +355,78 @@ class Recipes extends Page implements HasActions, HasSchemas, HasTable
     #[On('batch-allocations-updated')]
     public function refreshBatches(): void
     {
-        unset($this->batches, $this->activeBatch);
+        unset($this->batches, $this->activeBatch, $this->pushEntries);
+    }
+
+    /**
+     * The stock pushes of the active mix's outputs, keyed by output id, in one query.
+     *
+     * @return Collection<int, IntegrationOutbox>
+     */
+    #[Computed]
+    public function pushEntries(): Collection
+    {
+        $keys = BatchOutput::query()
+            ->where('production_batch_id', $this->activeBatchId ?? 0)
+            ->pluck('id')
+            ->mapWithKeys(fn (int $id): array => [IntegrationOutbox::stockPushKey($id) => $id]);
+
+        return IntegrationOutbox::query()
+            ->whereIn('idempotency_key', $keys->keys())
+            ->get()
+            ->keyBy(fn (IntegrationOutbox $entry): int => $keys->get($entry->idempotency_key));
+    }
+
+    protected function pushStatus(BatchOutput $output): ?OutboxStatus
+    {
+        return $this->pushEntries->get($output->id)?->status;
+    }
+
+    protected function hasActivePush(): bool
+    {
+        return $this->pushEntries->contains(fn (IntegrationOutbox $entry): bool => $entry->status->isActive());
+    }
+
+    protected function isUploaded(BatchOutput $output): bool
+    {
+        return $output->uploaded_to_external || $this->pushStatus($output) === OutboxStatus::Succeeded;
     }
 
     protected function upload(BatchOutput $output): void
     {
-        $output->loadMissing('legacyPosition');
+        try {
+            $request = app(QueueBillbeeStockPush::class)->execute($output, $this->actor());
+        } catch (DomainException $e) {
+            Notification::make()->danger()->title('Einlagern nicht möglich')->body($e->getMessage())->send();
 
-        if ($output->legacyPosition === null) {
-            Notification::make()->danger()->title('Keine Position zum Einlagern vorhanden')->send();
+            return;
+        } finally {
+            $this->refreshBatches();
+        }
+
+        if ($request->alreadyUploaded) {
+            Notification::make()->success()->title('Bereits eingelagert')->send();
 
             return;
         }
 
-        $result = app(UploadBottlePositionStock::class)->handle($output->legacyPosition);
+        Notification::make()->info()->title('Einlagerung gestartet')->send();
+    }
 
-        if (in_array($result->status, [StockUploadStatus::Uploaded, StockUploadStatus::AlreadyUploaded], true)) {
-            $output->update(['uploaded_to_external' => true]);
+    protected function resolveUpload(BatchOutput $output, string $resolution): void
+    {
+        $entry = $this->pushEntries->get($output->id);
+
+        if ($entry === null) {
+            return;
         }
 
-        StockUploadNotification::make($result)->send();
-        $this->refreshBatches();
+        $this->attempt(
+            fn () => $resolution === 'succeeded'
+                ? app(ResolveBillbeeOutboxEntry::class)->markSucceeded($entry)
+                : app(ResolveBillbeeOutboxEntry::class)->retryPush($entry),
+            $resolution === 'succeeded' ? 'Als eingelagert markiert' : 'Einlagerung erneut gestartet',
+        );
     }
 
     /**

@@ -4,6 +4,8 @@ namespace App\Services\Production;
 
 use App\Domain\Production\Actions\CreateProductionBatch;
 use App\Domain\Production\DTOs\BatchOutputInput;
+use App\Domain\Production\Enums\BatchStatus;
+use App\Domain\Production\Models\BatchOutput;
 use App\Models\Bottle;
 use App\Models\Order;
 use App\Models\OrderPosition;
@@ -29,6 +31,7 @@ class ProductionPlanner
      *     variant_id: int,
      *     variant_label: string,
      *     stock: int,
+     *     in_flight: int,
      *     min_needed_quantity: int,
      *     order_references: list<mixed>,
      *     per_variant_herbs: iterable,
@@ -37,10 +40,39 @@ class ProductionPlanner
      */
     public function plan(ProductionPlan $plan): Collection
     {
+        $inFlight = $this->inFlightUnits();
+
         return $this->openOrderPositions($plan)
             ->groupBy(fn (OrderPosition $position) => $position->variant_id)
-            ->mapWithKeys(fn (Collection $group) => $this->planForVariant($group, $plan))
+            ->mapWithKeys(fn (Collection $group) => $this->planForVariant($group, $plan, $inFlight))
             ->collect();
+    }
+
+    /**
+     * Units per variant already on their way: batches not yet posted, and
+     * posted batches whose units have not reached Billbee yet (so they are
+     * still missing from the variant's stock there).
+     *
+     * @return Collection<int, int> variant id => units
+     */
+    private function inFlightUnits(): Collection
+    {
+        return BatchOutput::query()
+            ->join('production_batches', 'production_batches.id', '=', 'batch_outputs.production_batch_id')
+            ->whereNotNull('batch_outputs.variant_id')
+            ->where(fn ($query) => $query
+                ->whereIn('production_batches.status', [
+                    BatchStatus::Draft->value,
+                    BatchStatus::Confirmed->value,
+                    BatchStatus::InProgress->value,
+                ])
+                ->orWhere(fn ($posted) => $posted
+                    ->where('production_batches.status', BatchStatus::Posted->value)
+                    ->where('batch_outputs.uploaded_to_external', false)))
+            ->groupBy('batch_outputs.variant_id')
+            ->selectRaw('batch_outputs.variant_id as variant_id, SUM(batch_outputs.quantity) as units')
+            ->pluck('units', 'variant_id')
+            ->map(fn ($units): int => (int) $units);
     }
 
     /**
@@ -62,9 +94,10 @@ class ProductionPlanner
 
     /**
      * @param  Collection<int, OrderPosition>  $group
+     * @param  Collection<int, int>  $inFlight
      * @return array<int, array<string, mixed>>
      */
-    private function planForVariant(Collection $group, ProductionPlan $plan): array
+    private function planForVariant(Collection $group, ProductionPlan $plan, Collection $inFlight): array
     {
         $variant = $group->first()->variant ?? Variant::find($group->first()->variant_id);
         $stock = $variant?->stock ?? 0;
@@ -75,12 +108,22 @@ class ProductionPlanner
             return [];
         }
 
-        $shortfall = -$stock;
+        // Units already being made or waiting for upload cover part of the
+        // shortfall; a variant they cover completely needs no new batch.
+        $inFlightUnits = $inFlight->get($variant->id, 0);
+        $shortfall = -$stock - $inFlightUnits;
+
+        if ($shortfall <= 0) {
+            return [];
+        }
+
         $quantity = max(self::MIN_BATCH_SIZE, $shortfall);
 
         if ($variant->size <= $plan->extrapolateMaxSize) {
+            // In-flight units count towards the near-term buffer too, so
+            // planning again does not add another full projection on top.
             $projected = (int) ceil($plan->extrapolateMonths * VariantStats::for($variant)->averageMonthlySales());
-            $quantity = max($quantity, $projected);
+            $quantity = max($quantity, max(0, $projected - $inFlightUnits));
         }
 
         $quantity = $plan->round($quantity);
@@ -90,6 +133,7 @@ class ProductionPlanner
                 'variant_id' => $variant->id,
                 'variant_label' => $variant->title ?? $variant->name ?? '#'.$variant->id,
                 'stock' => $stock,
+                'in_flight' => $inFlightUnits,
                 'min_needed_quantity' => $quantity,
                 'order_references' => $group
                     ->map(fn (OrderPosition $p) => $p->order?->order_number ?? $p->order?->reference ?? $p->order_id)

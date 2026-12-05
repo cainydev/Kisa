@@ -14,6 +14,7 @@
 use App\Console\Commands\FetchBillbeeOrders;
 use App\Console\Commands\FetchBillbeeProducts;
 use App\Console\Commands\GenerateStats;
+use App\Console\Commands\ProcessIntegrationOutbox;
 use Spatie\Backup\Commands\BackupCommand;
 use Spatie\Backup\Commands\CleanupCommand;
 use Spatie\Backup\Commands\MonitorCommand;
@@ -47,4 +48,8 @@ Schedule::timezone('Europe/Berlin')->group(function () {
     Schedule::command(FetchBillbeeOrders::class, [
         '--since-minutes' => 15,
     ])->everyFifteenMinutes();
+
+    // Delivers stock pushes whose job got lost or was paused by a rate limit,
+    // and flags pushes stuck mid-flight for review instead of resending them.
+    Schedule::command(ProcessIntegrationOutbox::class)->everyMinute();
 });

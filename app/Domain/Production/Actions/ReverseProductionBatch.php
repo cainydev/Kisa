@@ -2,6 +2,7 @@
 
 namespace App\Domain\Production\Actions;
 
+use App\Domain\Production\Contracts\ExternalStockSync;
 use App\Domain\Production\Enums\BatchStatus;
 use App\Domain\Production\Models\ProductionBatch;
 use App\Domain\Production\Services\LegacyBottlingBridge;
@@ -20,6 +21,7 @@ class ReverseProductionBatch
     public function __construct(
         private InventoryLedger $ledger,
         private LegacyBottlingBridge $bridge,
+        private ExternalStockSync $externalStock,
     ) {}
 
     public function execute(
@@ -36,8 +38,12 @@ class ReverseProductionBatch
                 throw new DomainException('Nur ein gebuchter Ansatz mit Verbrauchsbeleg kann storniert werden.');
             }
 
-            if (! $allowSyncedOutputs && $batch->outputs()->where('uploaded_to_external', true)->exists()) {
-                throw new DomainException('Ein bereits extern eingelagerter Ansatz kann nicht einfach storniert werden.');
+            // Units that were, or may have been, added to the external stock must
+            // be taken back there first.
+            $blocker = $allowSyncedOutputs ? null : $this->externalStock->reversalBlocker($batch);
+
+            if ($blocker !== null) {
+                throw new DomainException($blocker);
             }
 
             $reversal = $this->ledger->reverse($batch->consumptionDocument, $actor, $actorSource, $note);

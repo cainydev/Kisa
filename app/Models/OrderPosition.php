@@ -9,6 +9,14 @@ class OrderPosition extends Model
 {
     protected $guarded = [];
 
+    protected function casts(): array
+    {
+        return [
+            'price' => 'decimal:2',
+            'tax_percent' => 'decimal:2',
+        ];
+    }
+
     public function order(): BelongsTo
     {
         return $this->belongsTo(Order::class);

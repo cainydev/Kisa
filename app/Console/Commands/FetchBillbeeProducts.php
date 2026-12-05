@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Facades\Billbee;
 use App\Models\Variant;
+use App\Services\Billbee\SyncVariantStock;
 use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Product;
 use BillbeeDe\BillbeeAPI\Query\ProductQuery;
@@ -90,7 +91,7 @@ class FetchBillbeeProducts extends Command implements Isolatable
     }
 
     /**
-     * Updates a single variant based on SKU match.
+     * Updates every variant with the product's SKU.
      */
     private function syncProduct(Product $product): void
     {
@@ -98,10 +99,10 @@ class FetchBillbeeProducts extends Command implements Isolatable
             return;
         }
 
-        Variant::where('sku', $product->sku)->update([
-            'billbee_id' => $product->id,
-            'ean' => $product->ean,
-            'stock' => $product->stockCurrent ?? 0,
-        ]);
+        $syncStock = app(SyncVariantStock::class);
+
+        Variant::where('sku', $product->sku)->get()->each(
+            fn (Variant $variant) => $syncStock->apply($variant, $product->stockCurrent, $product->id, $product->ean)
+        );
     }
 }

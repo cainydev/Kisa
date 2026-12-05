@@ -3,20 +3,18 @@
 namespace App\Console\Commands;
 
 use App\Facades\Billbee;
-use App\Models\Order;
 use App\Models\Variant;
+use App\Services\Billbee\BillbeeProductLookup;
+use App\Services\Billbee\SyncBillbeeOrder;
+use App\Services\Billbee\SyncVariantStock;
 use App\Services\VariantStatisticsService;
 use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
 use BillbeeDe\BillbeeAPI\Model\Order as BillbeeOrder;
-use BillbeeDe\BillbeeAPI\Model\OrderItem as BillbeeOrderItem;
-use BillbeeDe\BillbeeAPI\Model\Payment;
 use BillbeeDe\BillbeeAPI\Query\OrderQuery;
-use BillbeeDe\BillbeeAPI\Type\ProductLookupBy;
 use Exception;
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Console\Isolatable;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Console\Helper\ProgressBar;
 use Throwable;
@@ -40,9 +38,6 @@ class FetchBillbeeOrders extends Command implements Isolatable
      */
     protected $description = 'Fetches orders from Billbee and updates the database';
 
-    /** @var array<string, Variant> SKU => Variant lookup cache populated lazily. */
-    private array $variantsBySku = [];
-
     /** @var array<int, true> Set of variant IDs touched across all batches. */
     private array $touchedVariantIds = [];
 
@@ -56,8 +51,18 @@ class FetchBillbeeOrders extends Command implements Isolatable
 
     private int $positionsSkippedNoVariant = 0;
 
-    public function handle(): int
+    private SyncBillbeeOrder $orderSync;
+
+    private BillbeeProductLookup $productLookup;
+
+    private SyncVariantStock $syncStock;
+
+    public function handle(SyncBillbeeOrder $orderSync, BillbeeProductLookup $productLookup, SyncVariantStock $syncStock): int
     {
+        $this->orderSync = $orderSync;
+        $this->productLookup = $productLookup;
+        $this->syncStock = $syncStock;
+
         $startedAt = microtime(true);
         $page = 1;
         $pageSize = (int) $this->option('perpage');
@@ -177,11 +182,7 @@ class FetchBillbeeOrders extends Command implements Isolatable
      */
     private function preloadVariants(): void
     {
-        $this->variantsBySku = Variant::query()
-            ->whereNotNull('sku')
-            ->get()
-            ->keyBy('sku')
-            ->all();
+        $this->orderSync->preloadVariants();
     }
 
     /**
@@ -199,9 +200,20 @@ class FetchBillbeeOrders extends Command implements Isolatable
             $orderLabel = $order->orderNumber ?: ('#'.$order->id);
             $bar->setMessage("page {$page}/{$totalPages} — {$orderLabel}");
 
-            DB::transaction(function () use ($order) {
-                $this->syncOrder($order);
-            });
+            $synced = $this->orderSync->sync($order);
+
+            if ($synced->created) {
+                $this->ordersCreated++;
+            } else {
+                $this->ordersUpdated++;
+            }
+
+            $this->positionsSynced += $synced->positionsSynced;
+            $this->positionsSkippedNoVariant += $synced->positionsSkipped;
+
+            foreach ($synced->touchedVariantIds as $variantId) {
+                $this->touchedVariantIds[$variantId] = true;
+            }
 
             $this->ordersProcessed++;
             $bar->advance();
@@ -241,13 +253,9 @@ class FetchBillbeeOrders extends Command implements Isolatable
             $bar->display();
 
             try {
-                $product = Billbee::products()->findOrNull($variant->sku, ProductLookupBy::SKU);
+                $product = $this->productLookup->bySku($variant->sku);
                 if ($product) {
-                    $variant->update([
-                        'billbee_id' => $product->id,
-                        'ean' => $product->ean,
-                        'stock' => $product->stockCurrent ?? 0,
-                    ]);
+                    $this->syncStock->apply($variant, $product->stockCurrent, $product->id, $product->ean);
                 }
             } catch (RateLimitException $e) {
                 $bar->setMessage('rate limit exceeded — pausing');
@@ -283,80 +291,6 @@ class FetchBillbeeOrders extends Command implements Isolatable
 
             $statsBar->finish();
             $this->newLine(2);
-        }
-    }
-
-    private function syncOrder(BillbeeOrder $order): void
-    {
-        $paymentMethod = $order->paymentMethod?->value;
-
-        if (! empty($order->payments)) {
-            $payment = $order->payments[0];
-            if ($payment instanceof Payment) {
-                $paymentMethod = $payment->sourceTechnology;
-            }
-        }
-
-        $taxRates = [0, $order->taxRate1, $order->taxRate2];
-
-        $existed = Order::where('billbee_id', $order->id)->exists();
-
-        $orderModel = Order::updateOrCreate(
-            ['billbee_id' => $order->id],
-            [
-                'status' => $order->state->value,
-                'order_number' => $order->orderNumber,
-                'date' => $order->createdAt,
-                'shipped_at' => $order->shippedAt,
-                'paid_at' => $order->payedAt,
-                'payment_method' => $paymentMethod,
-                'platform' => $order->seller?->platform,
-                'total' => $order->totalCost,
-                'currency' => $order->currency,
-            ]
-        );
-
-        if ($existed) {
-            $this->ordersUpdated++;
-        } else {
-            $this->ordersCreated++;
-        }
-
-        foreach ($order->orderItems as $item) {
-            if (! $item instanceof BillbeeOrderItem) {
-                continue;
-            }
-            if (empty($item->billbeeId) || $item->quantity <= 0) {
-                continue;
-            }
-
-            $sku = $item->product->sku ?? null;
-            if (! $sku) {
-                continue;
-            }
-
-            $variant = $this->variantsBySku[$sku]
-                ?? ($this->variantsBySku[$sku] = Variant::where('sku', $sku)->first());
-
-            if (! $variant) {
-                $this->positionsSkippedNoVariant++;
-
-                continue;
-            }
-
-            $orderModel->positions()->updateOrCreate(
-                ['billbee_id' => $item->billbeeId],
-                [
-                    'order_id' => $orderModel->id,
-                    'variant_id' => $variant->id,
-                    'quantity' => $item->quantity,
-                    'price' => $item->quantity > 0 ? ($item->totalPrice / $item->quantity) : 0,
-                    'tax_percent' => $taxRates[$item->taxIndex] ?? 0,
-                ]
-            );
-
-            $this->touchedVariantIds[$variant->id] = true;
-            $this->positionsSynced++;
         }
     }
 }

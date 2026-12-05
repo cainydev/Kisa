@@ -59,3 +59,11 @@ arch('stock does not reach into production')
 arch('production stays independent of the external sales system')
     ->expect('App\Domain\Production')
     ->not->toUse('BillbeeDe');
+
+arch('models never talk to Billbee')
+    ->expect('App\Models')
+    ->not->toUse(['BillbeeDe', 'App\Facades\Billbee']);
+
+arch('only the integration layer bridges to the sales system')
+    ->expect(['App\Domain\Shared', 'App\Domain\Catalog', 'App\Domain\Stock', 'App\Domain\Production'])
+    ->not->toUse(['BillbeeDe', 'App\Facades\Billbee', 'App\Domain\Integration']);

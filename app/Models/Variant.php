@@ -6,19 +6,14 @@ use App\Domain\Catalog\DTOs\StockSnapshot;
 use App\Domain\Catalog\Enums\StockSource;
 use App\Domain\Catalog\Enums\UnitOfMeasure;
 use App\Domain\Catalog\Models\Item;
-use App\Facades\Billbee;
+use App\Jobs\SyncVariantFromBillbee;
 use App\Support\Stats\VariantStats;
-use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
-use BillbeeDe\BillbeeAPI\Model\Product as BillbeeProduct;
-use BillbeeDe\BillbeeAPI\Type\ProductLookupBy;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
-use Illuminate\Support\Facades\Log;
-use Throwable;
 
 class Variant extends Model
 {
@@ -40,7 +35,9 @@ class Variant extends Model
     }
 
     /**
-     * Initializes the variant with billbee data
+     * Every variant owns a catalog Item. One that can be matched to Billbee
+     * fetches its Billbee data in the background once it is saved; creating a
+     * variant never waits on Billbee.
      */
     public static function booted(): void
     {
@@ -50,67 +47,11 @@ class Variant extends Model
             }
         });
 
-        static::created(function (Variant $variant) {
-            try {
-                if ($billbeeProduct = $variant->fetchBillbeeProduct()) {
-                    $variant->stock = $billbeeProduct->stockCurrent;
-                    $variant->sku = $billbeeProduct->sku;
-                    $variant->ean = $billbeeProduct->ean;
-                    $variant->saveQuietly();
-                }
-            } catch (RateLimitException $e) {
-                Log::warning("Billbee rate limit exceeded while initializing variant {$variant->id}: {$e->getMessage()}");
-            } catch (Throwable $e) {
-                Log::error("Error initializing variant {$variant->id} with Billbee: {$e->getMessage()}");
+        static::created(function (Variant $variant): void {
+            if (filled($variant->sku) || filled($variant->billbee_id)) {
+                SyncVariantFromBillbee::dispatch($variant->id)->afterCommit();
             }
         });
-    }
-
-    /**
-     * Try to find the billbee product.
-     *
-     * @throws RateLimitException
-     */
-    public function fetchBillbeeProduct(): ?BillbeeProduct
-    {
-        $billbeeProductData = null;
-
-        if ($this->billbee_id) {
-            try {
-                $billbeeProductData = Billbee::products()->findOrNull($this->billbee_id);
-            } catch (RateLimitException $e) {
-                throw $e;
-            } catch (Throwable $e) {
-                Log::warning("Error fetching Billbee product by ID {$this->billbee_id} for variant {$this->id}: {$e->getMessage()}");
-            }
-        }
-
-        if ($billbeeProductData === null && $this->sku) {
-            try {
-                $billbeeProductData = Billbee::products()->findOrNull($this->sku, ProductLookupBy::SKU);
-
-                if ($billbeeProductData !== null) {
-                    $this->billbee_id = $billbeeProductData->id;
-                    $this->saveQuietly();
-                } else {
-                    Log::info("Billbee product not found by SKU {$this->sku} for variant {$this->id}.");
-
-                    return null;
-                }
-            } catch (RateLimitException $e) {
-                throw $e;
-            } catch (Throwable $e) {
-                Log::error("Error fetching Billbee product by SKU {$this->sku} for variant {$this->id}: {$e->getMessage()}");
-
-                return null;
-            }
-        }
-
-        if ($billbeeProductData === null) {
-            return null;
-        }
-
-        return $billbeeProductData;
     }
 
     public function item(): BelongsTo

@@ -11,6 +11,7 @@ enum StockUploadStatus: string
 {
     case AlreadyUploaded = 'already_uploaded';
     case Uploaded = 'uploaded';
+    case Queued = 'queued';
     case MissingBags = 'missing_bags';
     case MissingCharge = 'missing_charge';
     case ProductNotFound = 'product_not_found';
@@ -18,6 +19,6 @@ enum StockUploadStatus: string
 
     public function isSuccess(): bool
     {
-        return $this === self::Uploaded || $this === self::AlreadyUploaded;
+        return in_array($this, [self::Uploaded, self::AlreadyUploaded, self::Queued], true);
     }
 }

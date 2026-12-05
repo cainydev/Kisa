@@ -9,11 +9,16 @@ class Order extends Model
 {
     protected $guarded = [];
 
+    protected function casts(): array
+    {
+        return [
+            'total' => 'decimal:2',
+        ];
+    }
+
     /**
      * The positions of this order.
      * Only includes positions with variant that are tracked by this system.
-     *
-     * @return HasMany
      */
     public function positions(): HasMany
     {

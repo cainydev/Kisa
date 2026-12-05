@@ -2,25 +2,32 @@
 
 namespace App\Http\Controllers;
 
-use App\Facades\Billbee;
 use App\Models\Order;
 use App\Models\Variant;
-use Exception;
+use App\Services\Billbee\BillbeeProductLookup;
+use App\Services\Billbee\SyncVariantStock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Throwable;
 
 use function response;
 
 class BillbeeController extends Controller
 {
+    public function __construct(
+        private BillbeeProductLookup $productLookup,
+        private SyncVariantStock $syncStock,
+    ) {}
+
     /**
      * Handle incoming post request and delegate to responsible handler
      */
-    public function post(Request $request): Response
+    public function post(Request $request): Response|JsonResponse
     {
         if ($request->query('Action')) {
             if (! in_array($request->query('Action'), ['SetStock', 'SetOrderState'])) {
@@ -39,49 +46,52 @@ class BillbeeController extends Controller
     }
 
     /**
-     * Update the stock quantity of a variant
+     * Billbee reports a product's new available stock.
      */
     private function setStock(Request $request): Response
     {
-        if (! $request->has(['ProductId', 'AvailableStock'])) {
+        $validator = Validator::make($request->all(), [
+            'ProductId' => ['required', 'filled'],
+            'AvailableStock' => ['required', 'numeric'],
+        ]);
+
+        if ($validator->fails()) {
+            Log::info('[BillbeeController.setStock]: Rejected bad parameters.', $validator->errors()->toArray());
+
             return response('Bad Request', 400);
         }
 
-        $productId = $request->get('ProductId');
-        $newStock = $request->get('AvailableStock');
+        $productId = (string) $request->input('ProductId');
+        $newStock = $request->input('AvailableStock');
 
         Log::info("[BillbeeController.setStock]: Got setStock request for $productId with new stock: $newStock");
 
-        /** @var Collection<Variant> $variants */
+        /** @var Collection<int, Variant> $variants */
         $variants = Variant::where('billbee_id', $productId)->get();
 
         if ($variants->isEmpty()) {
             try {
-                $billbeeProduct = Billbee::products()->findOrNull($productId);
-
-                if ($billbeeProduct?->sku === null) {
-                    return response('Product not found', 400);
-                }
-
-                $variants = Variant::where('sku', $billbeeProduct->sku)->get();
-            } catch (Exception) {
-                return response('Product not found', 400);
+                $sku = $this->productLookup->byId($productId)?->sku;
+            } catch (Throwable) {
+                $sku = null;
             }
+
+            $variants = $sku === null ? collect() : Variant::where('sku', $sku)->get();
         }
 
         if ($variants->isEmpty()) {
             return response('Product not found', 400);
-        } elseif ($variants->count() > 1) {
+        }
+
+        if ($variants->count() > 1) {
             return response('Multiple products found', 400);
         }
 
         $variant = $variants->first();
         $oldStock = $variant->stock;
-        $variant->stock = $newStock;
-        $variant->save();
+        $this->syncStock->apply($variant, $newStock);
 
-        $productName = $variant->product->name;
-        Log::info("[BillbeeController.setStock]: Updated stock of $productName ({$variant->size}g) from $oldStock => $newStock");
+        Log::info("[BillbeeController.setStock]: Updated stock of {$variant->name} from $oldStock => {$variant->stock}");
 
         return response('Stock updated');
     }
@@ -129,7 +139,7 @@ class BillbeeController extends Controller
      */
     private function getProduct(Request $request): JsonResponse
     {
-        if (! $request->has('ProductId') || $request->get('ProductId') === '') {
+        if (Validator::make($request->all(), ['ProductId' => ['required', 'filled']])->fails()) {
             Log::info('[BillbeeController.getProduct]: Got getProduct request with bad parameters.', [
                 'ProductId' => $request->get('ProductId'),
             ]);
@@ -166,7 +176,12 @@ class BillbeeController extends Controller
      */
     private function setOrderState(Request $request): JsonResponse
     {
-        if (! $request->has('OrderId') || ! $request->has('NewStateId')) {
+        $validator = Validator::make($request->all(), [
+            'OrderId' => ['required', 'filled'],
+            'NewStateId' => ['required', 'integer'],
+        ]);
+
+        if ($validator->fails()) {
             Log::info('[BillbeeController.setOrderState]: Got setOrderState request with bad parameters.', [
                 'OrderId' => $request->get('OrderId'),
                 'NewStateId' => $request->get('NewStateId'),
@@ -188,7 +203,7 @@ class BillbeeController extends Controller
             return response()->json('Order not found', 200);
         }
 
-        $order->status = $request->get('NewStateId');
+        $order->status = (int) $request->get('NewStateId');
         $order->save();
 
         Log::info("[BillbeeController.setOrderState]: Updated order state of order #{$order->order_number} to {$order->status}");

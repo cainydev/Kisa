@@ -10,6 +10,9 @@ use App\Domain\Stock\Models\StockBalance;
 use App\Domain\Stock\Models\StockLocation;
 use App\Domain\Stock\Services\InventoryLedger;
 use App\Domain\Stock\Support\Thousandths;
+use App\Facades\Billbee;
+use App\Jobs\ProcessBillbeeOutboxEntry;
+use App\Jobs\SyncVariantFromBillbee;
 use App\Models\Bag;
 use App\Models\Bottle;
 use App\Models\BottlePosition;
@@ -22,8 +25,17 @@ use App\Models\ProductType;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Models\Variant;
+use BillbeeDe\BillbeeAPI\Billbee as BillbeeClient;
+use BillbeeDe\BillbeeAPI\Config as BillbeeConfig;
+use BillbeeDe\BillbeeAPI\Http\RetryPolicy;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
+use Nyholm\Psr7\Response as Psr7Response;
+use Psr\Http\Client\ClientInterface;
+use Psr\Http\Client\NetworkExceptionInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 use Tests\TestCase;
 
 /*
@@ -39,6 +51,11 @@ use Tests\TestCase;
 
 pest()->extend(TestCase::class)
     ->use(RefreshDatabase::class)
+    ->beforeEach(function () {
+        // Never let a test reach the real Billbee: jobs that talk to it are
+        // faked, and tests that need one run it against a fake client.
+        Queue::fake([SyncVariantFromBillbee::class, ProcessBillbeeOutboxEntry::class]);
+    })
     ->in('Feature');
 
 /*
@@ -270,4 +287,93 @@ function stockedContainer(Herb $material, string $charge, int $quantity, ?Suppli
 function productionRun(string $date = '2026-12-04'): Bottle
 {
     return Bottle::create(['user_id' => operatorUser()->id, 'date' => $date, 'note' => '']);
+}
+
+/*
+|--------------------------------------------------------------------------
+| Billbee fake
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * Swap the Billbee facade for a real v4 client on an in-memory transport.
+ * Each route is "METHOD path-fragment" => an array (sent as 200 JSON), a
+ * response, or a callable taking the request. A route answering
+ * 'network-error' simulates a lost connection. SDK retries and pacing are
+ * off, so a test never sleeps. Returns the list of requests sent.
+ *
+ * @param  array<string, array<string, mixed>|ResponseInterface|callable|string>  $routes
+ * @return ArrayObject<int, RequestInterface>
+ */
+function fakeBillbee(array $routes): ArrayObject
+{
+    $sent = new ArrayObject;
+
+    $http = new class($routes, $sent) implements ClientInterface
+    {
+        /**
+         * @param  array<string, mixed>  $routes
+         * @param  ArrayObject<int, RequestInterface>  $sent
+         */
+        public function __construct(private array $routes, private ArrayObject $sent) {}
+
+        public function sendRequest(RequestInterface $request): ResponseInterface
+        {
+            $this->sent->append($request);
+
+            foreach ($this->routes as $route => $answer) {
+                [$method, $fragment] = explode(' ', $route, 2);
+
+                if ($request->getMethod() !== $method || ! str_contains((string) $request->getUri(), $fragment)) {
+                    continue;
+                }
+
+                if ($answer === 'network-error') {
+                    throw new class('Connection reset by peer', $request) extends RuntimeException implements NetworkExceptionInterface
+                    {
+                        public function __construct(string $message, private RequestInterface $request)
+                        {
+                            parent::__construct($message);
+                        }
+
+                        public function getRequest(): RequestInterface
+                        {
+                            return $this->request;
+                        }
+                    };
+                }
+
+                $answer = is_callable($answer) ? $answer($request) : $answer;
+
+                return $answer instanceof ResponseInterface
+                    ? $answer
+                    : new Psr7Response(200, ['Content-Type' => 'application/json'], json_encode($answer, JSON_THROW_ON_ERROR));
+            }
+
+            return new Psr7Response(404, ['Content-Type' => 'application/json'], '{"ErrorCode":0,"Data":null}');
+        }
+    };
+
+    Billbee::swap(new BillbeeClient(
+        new BillbeeConfig(
+            username: 'test',
+            apiPassword: 'test',
+            apiKey: 'test',
+            retryPolicy: new RetryPolicy(maxAttempts: 1),
+            requestsPerMinute: null,
+        ),
+        httpClient: $http,
+    ));
+
+    return $sent;
+}
+
+/**
+ * A Billbee product as the API returns it.
+ *
+ * @return array<string, mixed>
+ */
+function billbeeProduct(int $id, string $sku, float $stock, ?string $ean = null): array
+{
+    return ['ErrorCode' => 0, 'Data' => ['Id' => $id, 'SKU' => $sku, 'EAN' => $ean, 'StockCurrent' => $stock]];
 }

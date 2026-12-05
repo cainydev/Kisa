@@ -17,6 +17,10 @@ class StockUploadNotification
         $notification = Notification::make();
 
         return match ($result->status) {
+            StockUploadStatus::Queued => $notification
+                ->title('Einlagerung gestartet')
+                ->body($result->message)
+                ->info(),
             StockUploadStatus::Uploaded, StockUploadStatus::AlreadyUploaded => $notification
                 ->title('Einlagern erfolgreich')
                 ->body($result->message)

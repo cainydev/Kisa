@@ -2,84 +2,41 @@
 
 namespace App\Services\Billbee;
 
-use App\Facades\Billbee;
+use App\Domain\Integration\Actions\QueueBillbeeStockPush;
+use App\Domain\Production\Models\BatchOutput;
 use App\Models\BottlePosition;
-use BillbeeDe\BillbeeAPI\Exception\RateLimitException;
-use BillbeeDe\BillbeeAPI\Model\Stock;
-use Illuminate\Support\Facades\DB;
-use Throwable;
+use App\Models\User;
+use DomainException;
 
 /**
- * Pushes a completed bottling position's produced quantity into Billbee and
- * records the resulting stock locally. The Billbee write and the two local
- * writes happen inside a transaction so a mid-flight failure cannot leave the
- * position marked uploaded without its stock recorded (or vice versa).
+ * Legacy entry point for "Einlagern" on a bottle position. Hands the position's
+ * batch output to the outbox, which pushes it to Billbee in the background;
+ * nothing here talks to Billbee.
  */
 class UploadBottlePositionStock
 {
-    /**
-     * @throws RateLimitException
-     */
-    public function handle(BottlePosition $position): StockUploadResult
+    public function __construct(private QueueBillbeeStockPush $queuePush) {}
+
+    public function handle(BottlePosition $position, ?User $actor = null): StockUploadResult
     {
         if ($position->uploaded) {
             return new StockUploadResult(StockUploadStatus::AlreadyUploaded, 'Bereits eingelagert.');
         }
 
-        if (! $position->hasAllBags()) {
-            return new StockUploadResult(
-                StockUploadStatus::MissingBags,
-                'Es sind nicht alle verwendeten Rohstoffe zugewiesen.',
-            );
-        }
+        $output = BatchOutput::query()->where('legacy_bottle_position_id', $position->id)->first();
 
-        if (empty($position->charge)) {
-            $position->charge = $position->getCharge();
-            $position->save();
-        }
-
-        if (empty($position->charge) || $position->charge === 'CHARGE_NOT_CALCULATABLE') {
-            return new StockUploadResult(
-                StockUploadStatus::MissingCharge,
-                'Die Charge wurde nicht angegeben und konnte nicht berechnet werden.',
-            );
-        }
-
-        $billbeeProduct = $position->variant->fetchBillbeeProduct();
-
-        if ($billbeeProduct === null) {
-            return new StockUploadResult(
-                StockUploadStatus::ProductNotFound,
-                'Es konnte kein passendes Billbee-Produkt gefunden werden.',
-            );
+        if ($output === null) {
+            return new StockUploadResult(StockUploadStatus::Failed, 'Die Position gehört zu keinem Ansatz.');
         }
 
         try {
-            return DB::transaction(function () use ($position, $billbeeProduct) {
-                $stock = Stock::fromProduct($billbeeProduct);
-                $stock->deltaQuantity = $position->count;
-                $stock->newQuantity = $stock->oldQuantity + $position->count;
-                $stock->reason = "Einlagerung {$position->charge}";
-
-                $result = Billbee::products()->updateStock($stock);
-                $newStock = $result->currentStock;
-
-                $position->variant->update(['stock' => $newStock]);
-                $position->update(['uploaded' => true]);
-
-                return new StockUploadResult(
-                    StockUploadStatus::Uploaded,
-                    'Neuer Bestand in Billbee: '.$newStock,
-                    (int) $newStock,
-                );
-            });
-        } catch (RateLimitException $e) {
-            throw $e;
-        } catch (Throwable $e) {
-            return new StockUploadResult(
-                StockUploadStatus::Failed,
-                'Es ist ein Fehler aufgetreten: '.$e->getMessage(),
-            );
+            $request = $this->queuePush->execute($output, $actor);
+        } catch (DomainException $e) {
+            return new StockUploadResult(StockUploadStatus::Failed, $e->getMessage());
         }
+
+        return $request->alreadyUploaded
+            ? new StockUploadResult(StockUploadStatus::AlreadyUploaded, 'Bereits eingelagert.')
+            : new StockUploadResult(StockUploadStatus::Queued, 'Die Menge wird an Billbee übertragen.');
     }
 }

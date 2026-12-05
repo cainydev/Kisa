@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Domain\Integration\BillbeeStockSyncGuard;
+use App\Domain\Production\Contracts\ExternalStockSync;
 use App\Labels\Hyphenator;
 use App\Labels\TemplateRegistry;
 use App\Support\Weight;
@@ -23,6 +25,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // Production asks whether a batch's units reached the sales system
+        // without depending on the integration that pushes them there.
+        $this->app->bind(ExternalStockSync::class, BillbeeStockSyncGuard::class);
+
         $this->app->singleton(TemplateRegistry::class, function () {
             return new TemplateRegistry(config('labels.templates', []));
         });
