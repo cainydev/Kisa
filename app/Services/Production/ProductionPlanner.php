@@ -2,9 +2,12 @@
 
 namespace App\Services\Production;
 
+use App\Domain\Production\Actions\CreateProductionBatch;
+use App\Domain\Production\DTOs\BatchOutputInput;
 use App\Models\Bottle;
 use App\Models\Order;
 use App\Models\OrderPosition;
+use App\Models\Product;
 use App\Models\User;
 use App\Models\Variant;
 use App\Support\Stats\VariantStats;
@@ -98,8 +101,8 @@ class ProductionPlanner
     }
 
     /**
-     * Create a bottling from planned rows: one position per row at its planned
-     * (already rounded) quantity.
+     * Create a production run from planned rows: one draft batch per product,
+     * with one output per row at its planned (already rounded) quantity.
      *
      * @param  Collection<int, array{variant_id: int, min_needed_quantity: int}>  $rows
      */
@@ -111,12 +114,14 @@ class ProductionPlanner
             'note' => 'Auto bottle '.now()->format('Y-m-d H:i'),
         ]);
 
-        foreach ($rows as $row) {
-            $bottle->positions()->create([
-                'variant_id' => $row['variant_id'],
-                'count' => $row['min_needed_quantity'],
-            ]);
-        }
+        $variants = Variant::query()->whereKey($rows->pluck('variant_id'))->get()->keyBy('id');
+
+        $rows->groupBy(fn (array $row): int => $variants->get($row['variant_id'])->product_id)
+            ->each(fn (Collection $productRows, int $productId) => app(CreateProductionBatch::class)->execute(
+                $bottle,
+                Product::findOrFail($productId),
+                $productRows->map(fn (array $row): BatchOutputInput => new BatchOutputInput($row['variant_id'], $row['min_needed_quantity']))->values()->all(),
+            ));
 
         return $bottle;
     }

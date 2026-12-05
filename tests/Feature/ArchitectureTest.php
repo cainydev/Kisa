@@ -55,3 +55,7 @@ arch('stock does not reach into production')
         'App\Domain\Production',
         'BillbeeDe',
     ]);
+
+arch('production stays independent of the external sales system')
+    ->expect('App\Domain\Production')
+    ->not->toUse('BillbeeDe');

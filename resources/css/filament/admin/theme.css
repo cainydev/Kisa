@@ -1,6 +1,7 @@
 @import '../../../../vendor/filament/filament/resources/css/theme.css';
 
 @source '../../../../app/Filament/**/*';
+@source '../../../../app/Livewire/**/*';
 @source '../../../../resources/views/**/*';
 
 .fi-fo-split .items-stretch > div > section.fi-section {
@@ -51,4 +52,124 @@
    table's "Für Bestellungen" per-product list) don't collapse into one line. */
 .tippy-content {
     white-space: pre-line;
+}
+
+/* Container amount bar: exact-pixel animated stacked pill segments. */
+.cab-track {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    height: 1.625rem;
+}
+
+.cab-seg {
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+}
+
+.cab-track.cab-ready .cab-seg {
+    flex: 0 0 auto;
+    will-change: width, margin-left;
+}
+
+.cab-track.cab-animated:not(.cab-resizing) .cab-seg {
+    transition:
+        width 340ms cubic-bezier(0.22, 1, 0.36, 1),
+        margin-left 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cab-pill {
+    min-width: 0 !important;
+    width: 100%;
+    height: 100%;
+    padding: 0 !important;
+    justify-content: flex-start !important;
+    overflow: hidden !important;
+}
+
+.cab-pill > .fi-badge-label-ctn,
+.cab-pill > .fi-badge-label-ctn > .fi-badge-label {
+    overflow: visible !important;
+    text-overflow: clip !important;
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+}
+
+.cab-track.cab-animated:not(.cab-resizing) .cab-pill.is-active {
+    transition:
+        border-radius 280ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 180ms ease-out;
+}
+
+.cab-track.cab-animated:not(.cab-resizing) .cab-pill.is-inactive {
+    transition:
+        border-radius 280ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 200ms ease-in 80ms;
+}
+
+.cab-content {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1rem;
+}
+
+.cab-content.is-active {
+    opacity: 1;
+    transform: translateX(0);
+}
+
+.cab-content.is-inactive {
+    opacity: 0;
+    transform: translateX(-4px);
+}
+
+.cab-track.cab-animated:not(.cab-resizing) .cab-content.is-active {
+    transition:
+        opacity 200ms ease-out 65ms,
+        transform 280ms cubic-bezier(0.22, 1, 0.36, 1) 45ms;
+}
+
+.cab-track.cab-animated:not(.cab-resizing) .cab-content.is-inactive {
+    transition:
+        opacity 100ms ease-out 0ms,
+        transform 160ms ease-out 0ms;
+}
+
+/* Batch material picker row highlight: reliable inset accent on first cell. */
+.kisa-picker-row > td:first-child {
+    box-shadow: inset 0 0 0 0 var(--primary-500);
+    transition: box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kisa-picker-row.is-picked {
+    background-color: color-mix(in oklab, var(--primary-500) 5%, transparent);
+}
+
+.dark .kisa-picker-row.is-picked {
+    background-color: color-mix(in oklab, var(--primary-400) 8%, transparent);
+}
+
+.kisa-picker-row.is-picked > td:first-child {
+    box-shadow: inset 3px 0 0 0 var(--primary-500);
+}
+
+.dark .kisa-picker-row.is-picked > td:first-child {
+    box-shadow: inset 3px 0 0 0 var(--primary-400);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cab-track.cab-animated .cab-seg,
+    .cab-track.cab-animated .cab-pill,
+    .cab-track.cab-animated .cab-content,
+    .kisa-picker-row > td:first-child {
+        transition-duration: 0.01ms !important;
+        transition-delay: 0ms !important;
+    }
 }

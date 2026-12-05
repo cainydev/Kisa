@@ -1,3 +1,5 @@
+@props(['withDraw' => false])
+
 <div class="flex items-center justify-center gap-3 py-2">
     <div class="hidden md:flex items-stretch gap-1">
         <div class="min-w-max">
@@ -26,6 +28,14 @@
                 Verbraucht
             </x-filament::badge>
         </div>
+        @if ($withDraw)
+            <div class="min-w-max">
+                <x-filament::badge icon="heroicon-s-arrow-down-tray" color="info"
+                                   class="rounded-sm min-w-max">
+                    Entnahme
+                </x-filament::badge>
+            </div>
+        @endif
         <div class="min-w-max">
             <x-filament::badge icon="heroicon-s-check" color="success"
                                class="rounded-sm rounded-r-md min-w-max">

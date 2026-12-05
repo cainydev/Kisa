@@ -28,6 +28,7 @@
     >
         @foreach ($steps as $index => $step)
             <li
+                wire:key="wizard-step-{{ $step['key'] }}"
                 @class([
                     'fi-sc-wizard-header-step',
                     'fi-active' => intval($currentStep) === intval($step['key']),
@@ -58,9 +59,17 @@
                             {{ $step['label'] }}
                         </span>
 
-                        @if (isset($step['description']) && $step['description'])
-                            <span class="fi-sc-wizard-header-step-description">
-                                {{ $step['description'] }}
+                        {{-- One fixed-height line holding the description and, when set, a hint badge beside it, so the hint never shifts the layout. --}}
+                        @if (filled($step['description'] ?? null) || filled($step['badge'] ?? null))
+                            <span class="fi-sc-wizard-header-step-description mt-0.5 flex h-6 items-center gap-2">
+                                @if (filled($step['description'] ?? null))
+                                    <span class="tabular-nums">{{ $step['description'] }}</span>
+                                @endif
+                                @if (filled($step['badge'] ?? null))
+                                    <x-filament::badge color="warning" size="sm">
+                                        {{ $step['badge'] }}
+                                    </x-filament::badge>
+                                @endif
                             </span>
                         @endif
                     </div>

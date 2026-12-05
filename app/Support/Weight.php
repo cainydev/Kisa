@@ -23,4 +23,13 @@ class Weight
     {
         return Number::format($grams, precision: $precision).' g';
     }
+
+    /**
+     * An exact ledger quantity (integer thousandths of a gram) in the app
+     * locale without trailing zeros: 500000 → "500 g", 125500 → "125,5 g".
+     */
+    public static function exact(int $thousandths): string
+    {
+        return Number::format($thousandths / 1000, maxPrecision: 3, locale: app()->getLocale()).' g';
+    }
 }

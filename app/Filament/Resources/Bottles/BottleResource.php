@@ -2,8 +2,6 @@
 
 namespace App\Filament\Resources\Bottles;
 
-use App\Filament\Resources\BottleResource\Pages;
-use App\Filament\Resources\BottleResource\RelationManagers;
 use App\Filament\Resources\Bottles\Pages\CreateBottle;
 use App\Filament\Resources\Bottles\Pages\EditBottle;
 use App\Filament\Resources\Bottles\Pages\ListBottles;
@@ -30,19 +28,24 @@ use Filament\Tables\Table;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+
 use function auth;
 use function now;
 
 class BottleResource extends Resource
 {
     protected static ?string $model = Bottle::class;
+
     protected static ?string $modelLabel = 'Abfüllung';
+
     protected static ?string $pluralModelLabel = 'Abfüllungen';
 
     protected static ?string $recordTitleAttribute = 'date';
 
     protected static string|\UnitEnum|null $navigationGroup = 'Bestand';
+
     protected static ?int $navigationSort = 10;
+
     protected static string|\BackedEnum|null $navigationIcon = 'heroicon-o-inbox';
 
     public static function getGloballySearchableAttributes(): array
@@ -94,11 +97,11 @@ class BottleResource extends Resource
                 IconColumn::make('finished')
                     ->label('Alle abgefüllt')
                     ->boolean()
-                    ->getStateUsing(fn(Bottle $record) => $record->positions->every(fn($pos) => $pos->hasAllBags())),
+                    ->getStateUsing(fn (Bottle $record) => $record->positions->every(fn ($pos) => $pos->hasAllBags())),
                 IconColumn::make('uploaded')
                     ->label('Alle hochgeladen')
                     ->boolean()
-                    ->getStateUsing(fn(Bottle $record) => $record->positions->every(fn($pos) => $pos->uploaded)),
+                    ->getStateUsing(fn (Bottle $record) => $record->positions->every(fn ($pos) => $pos->uploaded)),
             ])
             ->filters([
                 SelectFilter::make('product')
@@ -106,7 +109,9 @@ class BottleResource extends Resource
                     ->options(Product::pluck('name', 'id'))
                     ->searchable()
                     ->query(function ($query, $state) {
-                        if ($state === null || $state['value'] == null) return;
+                        if ($state === null || $state['value'] == null) {
+                            return;
+                        }
                         $query->whereHas('positions.variant', function ($q) use ($state) {
                             $q->where('product_id', $state);
                         });
@@ -118,7 +123,9 @@ class BottleResource extends Resource
                     }))
                     ->searchable()
                     ->query(function ($query, $state) {
-                        if ($state === null || $state['value'] == null) return;
+                        if ($state === null || $state['value'] == null) {
+                            return;
+                        }
                         $query->whereHas('positions', function ($q) use ($state) {
                             $q->where('variant_id', $state);
                         });
@@ -128,19 +135,23 @@ class BottleResource extends Resource
                     ->options(Herb::pluck('name', 'id'))
                     ->searchable()
                     ->query(function ($query, $state) {
-                        if ($state === null || $state['value'] == null) return;
+                        if ($state === null || $state['value'] == null) {
+                            return;
+                        }
                         $query->whereHas('positions.variant.product.recipeIngredients', function ($q) use ($state) {
                             $q->where('herb_id', $state);
                         });
                     }),
                 SelectFilter::make('bag')
-                    ->label('Sack zugewiesen')
+                    ->label('Gebinde zugewiesen')
                     ->options(Bag::all()->mapWithKeys(function (Bag $bag) {
                         return [$bag->id => "{$bag->herb->name} ({$bag->charge})"];
                     }))
                     ->searchable()
                     ->query(function ($query, $state) {
-                        if ($state === null || $state['value'] == null) return;
+                        if ($state === null || $state['value'] == null) {
+                            return;
+                        }
                         $query->whereHas('positions.ingredients', function ($q) use ($state) {
                             $q->where('bag_id', $state);
                         });
@@ -155,7 +166,7 @@ class BottleResource extends Resource
                     ->color('gray')
                     ->button()
                     ->icon('heroicon-o-clipboard-document-list')
-                    ->url(fn(Bottle $record) => route('filament.admin.resources.bottles.recipes', $record->id)),
+                    ->url(fn (Bottle $record) => route('filament.admin.resources.bottles.recipes', $record->id)),
             ])
             ->defaultGroup(
                 Group::make('date')
@@ -163,20 +174,20 @@ class BottleResource extends Resource
                     ->getTitleFromRecordUsing(function (Bottle $bottle) {
                         if ($bottle->date->isToday()) {
                             return 'Heute';
-                        } else if ($bottle->date->isYesterday()) {
+                        } elseif ($bottle->date->isYesterday()) {
                             return 'Gestern';
                         } else {
                             return $bottle->date->format('d.m.Y');
                         }
                     })
-                    ->orderQueryUsing(fn(Builder $query) => $query->orderBy('date', 'desc'))
+                    ->orderQueryUsing(fn (Builder $query) => $query->orderBy('date', 'desc'))
             );
     }
 
     public static function getRelations(): array
     {
         return [
-            PositionsRelationManager::class
+            PositionsRelationManager::class,
         ];
     }
 

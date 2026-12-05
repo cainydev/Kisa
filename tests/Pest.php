@@ -1,6 +1,10 @@
 <?php
 
+use App\Domain\Catalog\Actions\PublishRecipeVersion;
+use App\Domain\Catalog\DTOs\RecipeLineInput;
 use App\Domain\Catalog\Models\Item;
+use App\Domain\Stock\Actions\ReceiveDelivery;
+use App\Domain\Stock\DTOs\ReceivedContainerInput;
 use App\Domain\Stock\Enums\LocationCode;
 use App\Domain\Stock\Models\StockBalance;
 use App\Domain\Stock\Models\StockLocation;
@@ -18,6 +22,7 @@ use App\Models\ProductType;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Models\Variant;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -211,4 +216,58 @@ function containerOnHand(Bag $bag, LocationCode $at = LocationCode::Warehouse): 
 function expectLedgerReconciles(): void
 {
     expect(app(InventoryLedger::class)->reconcile())->toBe([]);
+}
+
+/*
+|--------------------------------------------------------------------------
+| Production fixtures
+|--------------------------------------------------------------------------
+*/
+
+/**
+ * A product with a published recipe and one variant per fill size.
+ *
+ * @param  array<int, float>  $recipe  material (herb) id => percentage
+ * @param  list<int>  $sizes
+ */
+function publishedProduct(string $name, array $recipe, array $sizes = [100]): Product
+{
+    $compound = count($recipe) > 1;
+    $type = ProductType::firstOrCreate(['name' => $compound ? 'Blend' : 'Single'], ['compound' => $compound]);
+    $product = Product::create(['name' => $name, 'product_type_id' => $type->id]);
+
+    app(PublishRecipeVersion::class)->execute($product, collect($recipe)
+        ->map(fn (float|int $percentage, int $herbId): RecipeLineInput => new RecipeLineInput(Herb::findOrFail($herbId)->item_id, $percentage))
+        ->values()
+        ->all());
+
+    foreach ($sizes as $size) {
+        Variant::createQuietly([
+            'item_id' => Item::createFinishedGood()->id,
+            'product_id' => $product->id,
+            'sku' => "SKU-{$product->id}-{$size}",
+            'size' => $size,
+        ]);
+    }
+
+    return $product->fresh('variants');
+}
+
+/**
+ * A released container of a material, received into the warehouse.
+ */
+function stockedContainer(Herb $material, string $charge, int $quantity, ?Supplier $supplier = null): Bag
+{
+    return app(ReceiveDelivery::class)->execute(
+        supplierId: ($supplier ?? Supplier::factory()->create())->id,
+        deliveredDate: CarbonImmutable::parse('2026-11-02'),
+        bioInspection: ['approved' => true],
+        bags: [new ReceivedContainerInput(itemId: $material->item_id, charge: $charge, quantity: $quantity)],
+        recipientUserId: operatorUser()->id,
+    )->bags->first();
+}
+
+function productionRun(string $date = '2026-12-04'): Bottle
+{
+    return Bottle::create(['user_id' => operatorUser()->id, 'date' => $date, 'note' => '']);
 }

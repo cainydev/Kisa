@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Domain\Production\Models\ProductionBatch;
 use App\Traits\CachedAttributes;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -73,6 +74,14 @@ class Bottle extends Model
             cacheDuration: 60 * 60 * 24 * 31, // 31 days
             saveOnMiss: true
         )();
+    }
+
+    /**
+     * The production batches mixed in this run.
+     */
+    public function batches(): HasMany
+    {
+        return $this->hasMany(ProductionBatch::class);
     }
 
     /**

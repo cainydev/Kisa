@@ -3,7 +3,6 @@
 namespace App\Livewire;
 
 use Illuminate\View\View;
-use Livewire\Attributes\Locked;
 use Livewire\Attributes\Modelable;
 use Livewire\Attributes\Reactive;
 use Livewire\Component;
@@ -13,7 +12,10 @@ class SimpleWizard extends Component
     #[Modelable]
     public int $currentStep;
 
-    #[Locked]
+    /**
+     * @var list<array{key: int, label: string, description?: string, badge?: string|null}>
+     */
+    #[Reactive]
     public array $steps = [];
 
     #[Reactive]
@@ -37,6 +39,7 @@ class SimpleWizard extends Component
                 return $index;
             }
         }
+
         return 0;
     }
 
